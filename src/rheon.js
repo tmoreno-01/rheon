@@ -179,7 +179,7 @@ const Rheon = (() => {
       const ux=p[a1]-p[a0],uy=p[a1+1]-p[a0+1],uz=p[a1+2]-p[a0+2],vx=q[b1]-q[b0],vy=q[b1+1]-q[b0+1],vz=q[b1+2]-q[b0+2];
       nx=uy*vz-uz*vy;ny=uz*vx-ux*vz;nz=ux*vy-uy*vx;let nl=Math.hypot(nx,ny,nz);
       if(nl<EPS){nx=a.center[0]-b.center[0];ny=a.center[1]-b.center[1];nz=a.center[2]-b.center[2];nl=Math.hypot(nx,ny,nz)||1}else{}nx/=nl;ny/=nl;nz/=nl;
-      const mx=(p[a0]+p[a1])*.5-b.center[0],my=(p[a0+1]+p[a1+1])*.5-b.center[1],mz=(p[a0+2]+p[a1+2])*.5-b.center[2];if(nx*mx+ny*my+nz*mz<0){nx=-nx;ny=-ny;nz=-nz}
+      const mx=a.center[0]-b.center[0],my=a.center[1]-b.center[1],mz=a.center[2]-b.center[2];if(nx*mx+ny*my+nz*mz<0){nx=-nx;ny=-ny;nz=-nz}
     }
     const wa0=a.invMass[ea[0]],wa1=a.invMass[ea[1]],wb0=b.invMass[eb[0]],wb1=b.invMass[eb[1]],ca=1-cp.s,cb=cp.s,cc=1-cp.t,cd=cp.t,den=wa0*ca*ca+wa1*cb*cb+wb0*cc*cc+wb1*cd*cd;if(den<EPS)return 0;
     const dl=Math.min(thickness-dist,thickness*.45)/den;p[a0]+=nx*dl*wa0*ca;p[a0+1]+=ny*dl*wa0*ca;p[a0+2]+=nz*dl*wa0*ca;p[a1]+=nx*dl*wa1*cb;p[a1+1]+=ny*dl*wa1*cb;p[a1+2]+=nz*dl*wa1*cb;
