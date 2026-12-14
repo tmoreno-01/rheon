@@ -146,7 +146,7 @@ const Rheon = (() => {
     const bary=closestPointTriangle(p[vi],p[vi+1],p[vi+2],ax,ay,az,bx,by,bz,cx,cy,cz),qx=ax*bary[0]+bx*bary[1]+cx*bary[2],qy=ay*bary[0]+by*bary[1]+cy*bary[2],qz=az*bary[0]+bz*bary[1]+cz*bary[2],dx=p[vi]-qx,dy=p[vi+1]-qy,dz=p[vi+2]-qz,dist=Math.hypot(dx,dy,dz);
     return {A,vertex,B,tri,bary,nx,ny,nz,dist,ia,ib,ic,dx,dy,dz};
   }
-  function applyVertexTriangle(c,penetration,contacts){
+  function applyVertexTriangle(c,penetration,contacts,thickness){
     const A=c.A,B=c.B,p=A.pos,q=B.pos,wa=A.invMass[c.vertex],bar=c.bary,wb0=B.invMass[c.tri[0]],wb1=B.invMass[c.tri[1]],wb2=B.invMass[c.tri[2]],den=wa+bar[0]*bar[0]*wb0+bar[1]*bar[1]*wb1+bar[2]*bar[2]*wb2;
     if(den<EPS)return 0;const dl=Math.min(penetration,Math.max(.0005,thickness*.45))/den,k=c.vertex*3;
     p[k]+=c.nx*dl*wa;p[k+1]+=c.ny*dl*wa;p[k+2]+=c.nz*dl*wa;
@@ -160,9 +160,9 @@ const Rheon = (() => {
     if(!best)return 0;const k=vertex*3,dx=A.pos[k]-B.center[0],dy=A.pos[k+1]-B.center[1],dz=A.pos[k+2]-B.center[2],len=Math.hypot(dx,dy,dz)||1;
     const self=A===B,inside=self?pointInside(B,A.pos[k]+dx/len*thickness*.65,A.pos[k+1]+dy/len*thickness*.65,A.pos[k+2]+dz/len*thickness*.65):pointInside(B,A.pos[k],A.pos[k+1],A.pos[k+2]);
     if(self&&!inside)return 0;
-    if(inside){if(best.dist<1e-6)return 0;return applyVertexTriangle(best,best.dist+thickness,contacts)}
+    if(inside){if(best.dist<1e-6)return 0;return applyVertexTriangle(best,best.dist+thickness,contacts,thickness)}
     if(best.dist>=thickness)return 0;if(best.dist>EPS){best.nx=best.dx/best.dist;best.ny=best.dy/best.dist;best.nz=best.dz/best.dist}
-    return applyVertexTriangle(best,thickness-best.dist,contacts);
+    return applyVertexTriangle(best,thickness-best.dist,contacts,thickness);
   }
   function segmentClosest(a,b,c,d){
     const ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],vx=d[0]-c[0],vy=d[1]-c[1],vz=d[2]-c[2],wx=a[0]-c[0],wy=a[1]-c[1],wz=a[2]-c[2];
