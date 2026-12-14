@@ -27,6 +27,7 @@ The solver uses adaptive substeps based on velocity and contact thickness. A fix
 |---|---:|---|
 | `iterations` | 3 | XPBD constraint iterations (2–7). |
 | `soft` | 0.72 | Stretch compliance control; higher values are softer. |
+| `spin` | 0 | Tangential/angular velocity damping. |
 | `bulk` | 0.43 | Volume preservation strength. |
 | `viscosity` | 0.22 | Velocity damping. |
 | `rate` | 1 | Target-scale response rate. |
@@ -36,6 +37,7 @@ The solver uses adaptive substeps based on velocity and contact thickness. A fix
 | `friction` | 0.52 | Tangential contact friction. |
 | `restitution` | 0.02 | Contact bounce. |
 | `rebound` | 0.35 | Wall rebound; also contributes a small contact restitution. |
+| `release` | 0.2 | Scales the contact reach for pressure-release behaviour. |
 | `collision` | true | Enable 3D body contacts. |
 | `selfCollision` | true | Enable sampled self-contact. |
 | `drag` | 0.04 | Additional velocity damping. |
