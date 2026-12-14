@@ -133,17 +133,28 @@ const Rheon = (() => {
         if(d6>=0&&d5<=d6){u=0;v=0;w=1}else{const vb=d5*d2-d1*d6;if(vb<=0&&d2>=0&&d6<=0){const t=d2/(d2-d6);u=1-t;v=0;w=t}else{const va=d3*d6-d5*d4;if(va<=0&&(d4-d3)>=0&&(d5-d6)>=0){const t=(d4-d3)/((d4-d3)+(d5-d6));u=0;v=1-t;w=t}else{const den=1/(va+vb+vc);v=vb*den;w=vc*den;u=1-v-w}}}}}}
     return [u,v,w];
   }
+  function pointInside(body,x,y,z){
+    const p=body.pos,dirx=1,diry=.371390676,dirz=.217129272;let hits=0;
+    for(const tri of body.triangles){
+      const ia=tri[0]*3,ib=tri[1]*3,ic=tri[2]*3,ax=p[ia],ay=p[ia+1],az=p[ia+2],e1x=p[ib]-ax,e1y=p[ib+1]-ay,e1z=p[ib+2]-az,e2x=p[ic]-ax,e2y=p[ic+1]-ay,e2z=p[ic+2]-az;
+      const hx=diry*e2z-dirz*e2y,hy=dirz*e2x-dirx*e2z,hz=dirx*e2y-diry*e2x,det=e1x*hx+e1y*hy+e1z*hz;
+      if(Math.abs(det)<1e-10)continue;const inv=1/det,sx=x-ax,sy=y-ay,sz=z-az,u=(sx*hx+sy*hy+sz*hz)*inv;if(u<=1e-7||u>=1-1e-7)continue;
+      const qx=sy*e1z-sz*e1y,qy=sz*e1x-sx*e1z,qz=sx*e1y-sy*e1x,v=(dirx*qx+diry*qy+dirz*qz)*inv;if(v<=1e-7||u+v>=1-1e-7)continue;
+      const t=(e2x*qx+e2y*qy+e2z*qz)*inv;if(t>1e-7)hits++;
+    }
+    return (hits&1)===1;
+  }
   function contactCandidate(A,vertex,B,tri,thickness){
     const p=A.pos,q=B.pos,vi=vertex*3,ia=tri[0]*3,ib=tri[1]*3,ic=tri[2]*3,ax=q[ia],ay=q[ia+1],az=q[ia+2],bx=q[ib],by=q[ib+1],bz=q[ib+2],cx=q[ic],cy=q[ic+1],cz=q[ic+2];
-    let nx=(by-ay)*(cz-az)-(bz-az)*(cy-ay),ny=(bz-az)*(cx-ax)-(bx-ax)*(cz-az),nz=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax),nl=Math.hypot(nx,ny,nz);if(nl<EPS)return null;nx/=nl;ny/=nl;nz/=nl;
-    const bary=closestPointTriangle(p[vi],p[vi+1],p[vi+2],ax,ay,az,bx,by,bz,cx,cy,cz),qx=ax*bary[0]+bx*bary[1]+cx*bary[2],qy=ay*bary[0]+by*bary[1]+cy*bary[2],qz=az*bary[0]+bz*bary[1]+cz*bary[2],dx=p[vi]-qx,dy=p[vi+1]-qy,dz=p[vi+2]-qz,dist=Math.hypot(dx,dy,dz),signed=dx*nx+dy*ny+dz*nz;
-    if(signed>=thickness)return null;
-    return {A,vertex,B,tri,bary,nx,ny,nz,dist,signed,ia,ib,ic};
+    let fnx=(by-ay)*(cz-az)-(bz-az)*(cy-ay),fny=(bz-az)*(cx-ax)-(bx-ax)*(cz-az),fnz=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax),nl=Math.hypot(fnx,fny,fnz);if(nl<EPS)return null;fnx/=nl;fny/=nl;fnz/=nl;
+    const bary=closestPointTriangle(p[vi],p[vi+1],p[vi+2],ax,ay,az,bx,by,bz,cx,cy,cz),qx=ax*bary[0]+bx*bary[1]+cx*bary[2],qy=ay*bary[0]+by*bary[1]+cy*bary[2],qz=az*bary[0]+bz*bary[1]+cz*bary[2],dx=p[vi]-qx,dy=p[vi+1]-qy,dz=p[vi+2]-qz,dist=Math.hypot(dx,dy,dz),inside=pointInside(B,p[vi],p[vi+1],p[vi+2]);
+    if(!inside&&dist>=thickness)return null;if(inside&&dist<1e-6)return null;
+    let nx,ny,nz,penetration;if(inside){nx=fnx;ny=fny;nz=fnz;penetration=dist+thickness;}else if(dist>EPS){nx=dx/dist;ny=dy/dist;nz=dz/dist;penetration=thickness-dist;}else{nx=fnx;ny=fny;nz=fnz;penetration=thickness;}
+    return {A,vertex,B,tri,bary,nx,ny,nz,dist,penetration,ia,ib,ic};
   }
   function applyVertexTriangle(c,thickness,contacts){
-    const A=c.A,B=c.B,p=A.pos,q=B.pos,wa=A.invMass[c.vertex],wb0=B.invMass[c.tri[0]],wb1=B.invMass[c.tri[1]],wb2=B.invMass[c.tri[2]],bar=c.bary,den=wa+bar[0]*bar[0]*wb0+bar[1]*bar[1]*wb1+bar[2]*bar[2]*wb2;
-    if(den<EPS)return 0;
-    const penetration=Math.min(thickness-c.signed,Math.max(thickness*2.5,A.bound*.22)),dl=penetration/den,k=c.vertex*3;
+    const A=c.A,B=c.B,p=A.pos,q=B.pos,wa=A.invMass[c.vertex],bar=c.bary,wb0=B.invMass[c.tri[0]],wb1=B.invMass[c.tri[1]],wb2=B.invMass[c.tri[2]],den=wa+bar[0]*bar[0]*wb0+bar[1]*bar[1]*wb1+bar[2]*bar[2]*wb2;
+    if(den<EPS)return 0;const penetration=Math.min(c.penetration,Math.max(thickness*2.5,A.bound*.22)),dl=penetration/den,k=c.vertex*3;
     p[k]+=c.nx*dl*wa;p[k+1]+=c.ny*dl*wa;p[k+2]+=c.nz*dl*wa;
     q[c.ia]-=c.nx*dl*bar[0]*wb0;q[c.ia+1]-=c.ny*dl*bar[0]*wb0;q[c.ia+2]-=c.nz*dl*bar[0]*wb0;
     q[c.ib]-=c.nx*dl*bar[1]*wb1;q[c.ib+1]-=c.ny*dl*bar[1]*wb1;q[c.ib+2]-=c.nz*dl*bar[1]*wb1;
@@ -151,8 +162,7 @@ const Rheon = (() => {
     if(contacts)contacts.push(c);return 1;
   }
   function bestVertexTriangle(A,vertex,B,triangles,thickness,contacts,skip){
-    let best=null;
-    for(let j=0;j<triangles.length;j++){const tri=triangles[j];if(skip&&skip(tri))continue;const candidate=contactCandidate(A,vertex,B,tri,thickness);if(candidate&&(!best||candidate.dist<best.dist))best=candidate;}
+    let best=null;for(let j=0;j<triangles.length;j++){const tri=triangles[j];if(skip&&skip(tri))continue;const candidate=contactCandidate(A,vertex,B,tri,thickness);if(candidate&&(!best||candidate.dist<best.dist))best=candidate;}
     return best?applyVertexTriangle(best,thickness,contacts):0;
   }
   function solveSelfContacts(b,thickness,contacts){
