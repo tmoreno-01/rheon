@@ -221,19 +221,31 @@ const Rheon = (() => {
     }
     return rank.slice(0,2).filter(x=>x[1]>=0).map(x=>x[1]);
   }
+  function solveSupportPlane(a,b,thickness,contacts){
+    const dx=b.center[0]-a.center[0],dy=b.center[1]-a.center[1],dz=b.center[2]-a.center[2],dist=Math.hypot(dx,dy,dz)||EPS,nx=dx/dist,ny=dy/dist,nz=dz/dist,va=supportVertices(a,nx,ny,nz),vb=supportVertices(b,-nx,-ny,-nz);
+    let ra=0,rb=0;for(const v of va){const k=v*3;ra=Math.max(ra,(a.pos[k]-a.center[0])*nx+(a.pos[k+1]-a.center[1])*ny+(a.pos[k+2]-a.center[2])*nz)}for(const v of vb){const k=v*3;rb=Math.max(rb,-((b.pos[k]-b.center[0])*nx+(b.pos[k+1]-b.center[1])*ny+(b.pos[k+2]-b.center[2])*nz))}
+    const penetration=ra+rb-dist;if(penetration<=thickness*.15)return 0;
+    const wa=1/va.length,wb=1/vb.length;let den=0;for(const v of va)den+=a.invMass[v]*wa*wa;for(const v of vb)den+=b.invMass[v]*wb*wb;if(den<EPS)return 0;
+    const correction=Math.min(penetration,Math.max(thickness*.9,Math.min(a.bound,b.bound)*.035)),dl=correction/den;
+    for(const v of va){const k=v*3,w=a.invMass[v]*wa;a.pos[k]-=nx*dl*w;a.pos[k+1]-=ny*dl*w;a.pos[k+2]-=nz*dl*w}
+    for(const v of vb){const k=v*3,w=b.invMass[v]*wb;b.pos[k]+=nx*dl*w;b.pos[k+1]+=ny*dl*w;b.pos[k+2]+=nz*dl*w}
+    if(contacts)contacts.push({type:'support',A:a,B:b,ea:va,eb:vb,weightsA:va.map(()=>wa),weightsB:vb.map(()=>wb),nx:-nx,ny:-ny,nz:-nz});return 1;
+  }
   function solvePairContacts(a,b,thickness,contacts,deepFallback=false){
     const dx=b.center[0]-a.center[0],dy=b.center[1]-a.center[1],dz=b.center[2]-a.center[2],d2=dx*dx+dy*dy+dz*dz,reach=a.bound+b.bound+thickness;
     if(d2>reach*reach||a.max[0]+thickness<b.min[0]||b.max[0]+thickness<a.min[0]||a.max[1]+thickness<b.min[1]||b.max[1]+thickness<a.min[1]||a.max[2]+thickness<b.min[2]||b.max[2]+thickness<a.min[2])return 0;
     const len=Math.hypot(dx,dy,dz)||1,nx=dx/len,ny=dy/len,nz=dz/len,va=supportVertices(a,nx,ny,nz),vb=supportVertices(b,-nx,-ny,-nz);let count=0;
     for(const v of va){const k=v*3,local=closestTrianglesForPoint(b,a.pos[k],a.pos[k+1],a.pos[k+2],2);count+=bestVertexTriangle(a,v,b,local,thickness,contacts,null);}
     if(count===0){for(const v of vb){const k=v*3,local=closestTrianglesForPoint(a,b.pos[k],b.pos[k+1],b.pos[k+2],2);count+=bestVertexTriangle(b,v,a,local,thickness,contacts,null);}}
+    if(count===0)count+=solveSupportPlane(a,b,thickness,contacts);
     if(count===0&&deepFallback){const ea=[],eb=[],sa=new Set(),sb=new Set();for(const v of va)for(const e of a.vertexEdges[v]){const key=e.join(':');if(!sa.has(key)){sa.add(key);ea.push(e)}}for(const v of vb)for(const e of b.vertexEdges[v]){const key=e.join(':');if(!sb.has(key)){sb.add(key);eb.push(e)}}for(const x of ea)for(const y of eb)count+=solveEdgeEdge(a,b,x,y,thickness,contacts);}
     return count;
   }
   function applyContactVelocity(contacts,friction,restitution){
     const seen=new Set();
     for(const c of contacts){const A=c.A,B=c.B;if(A===B)continue;const key=A.id+':'+B.id+':'+(c.type==='vertex'?'v:'+c.vertex+':'+c.tri.join(','):c.type==='edge'?'e:'+c.ea.join(',')+':'+c.eb.join(','):'f:'+c.ea.join(',')+':'+c.eb.join(','));if(seen.has(key))continue;seen.add(key);let pointsA,pointsB,weightsA,weightsB;
-      if(c.type==='edge'){pointsA=c.ea;pointsB=c.eb;weightsA=[1-c.s,c.s];weightsB=[1-c.t,c.t];}
+      if(c.type==='support'){pointsA=c.ea;pointsB=c.eb;weightsA=c.weightsA;weightsB=c.weightsB;}
+      else if(c.type==='edge'){pointsA=c.ea;pointsB=c.eb;weightsA=[1-c.s,c.s];weightsB=[1-c.t,c.t];}
       else if(c.type==='face'){pointsA=c.ea;pointsB=c.eb;weightsA=c.baryA;weightsB=c.baryB;}
       else{pointsA=[c.vertex];pointsB=c.tri;weightsA=[1];weightsB=c.bary;}
       let den=0,vax=0,vay=0,vaz=0,vbx=0,vby=0,vbz=0;
