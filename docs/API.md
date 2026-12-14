@@ -1,58 +1,62 @@
 # API
 
-Rheon 0.2.0 is an ES module:
+Rheon 0.3.0 is an ES module:
 
 ```js
 import Rheon from './src/rheon.js';
 ```
 
-## `Rheon.createBody(positions, triangles)`
+## `Rheon.createBody(positions, tetrahedra, surfaceTriangles)`
 
-Creates a body from a flat XYZ position array and a flat triangle-index array.
+Creates a volumetric body from a flat XYZ position array, a flat tetrahedron-index array and a flat triangle-index array.
 
-- `positions`: at least four vertices, three finite numbers per vertex.
-- `triangles`: triangle indices, three integers per face.
-- The surface must be closed and consistently oriented. Each undirected edge must appear exactly twice, once in each direction.
-- The function copies the supplied arrays into `Float32Array` and `Uint32Array` storage.
+- `positions`: three finite numbers per vertex.
+- `tetrahedra`: four indices per tetrahedron. Rheon validates non-degenerate elements and corrects their winding.
+- `surfaceTriangles`: three indices per surface face. The surface must be closed and consistently oriented.
+- Returns a mutable body with `pos`, `vel`, `center`, `scale`, `goal`, `charge`, `ax`, `ay`, `az`, `bound`, `measured`, `restVolume`, `tets` and `edges`.
 
-Returns a mutable body object. The simulation state is exposed for integration: `pos`, `vel`, `center`, `scale`, `goal`, `charge`, `ax`, `ay`, `bound`, and `measured`.
+Compatibility overload: `Rheon.createBody(positions, surfaceTriangles)` creates a centroid-fan tetrahedral fill. This is suitable only for star-shaped surfaces. Use explicit tetrahedra for non-star-shaped meshes or production artwork.
 
 ## `Rheon.step(bodies, dt, options?)`
 
-Advances an array of bodies by `dt` seconds. Returns the number of contact corrections performed during the step.
+Advances all bodies by `dt` seconds and returns the number of contact corrections.
 
-Recommended starting point: fixed steps around `1 / 60` seconds, with smaller substeps for fast motion or strong pressure changes.
-
-Options (all optional):
+The solver uses adaptive substeps based on velocity and contact thickness. A fixed outer timestep around `1 / 60` or `1 / 120` seconds is recommended.
 
 | Option | Default | Meaning |
 |---|---:|---|
-| `iterations` | 5 | Constraint/contact iterations (internally limited to 2–10). |
-| `soft` | 0.55 | Stretch compliance control. |
-| `spin` | 0.15 | Planar angular damping. |
-| `bulk` | 0.55 | Volume-constraint strength. |
-| `viscosity` | 0.45 | Velocity damping. |
+| `iterations` | 3 | XPBD constraint iterations (2–7). |
+| `soft` | 0.72 | Stretch compliance control; higher values are softer. |
+| `bulk` | 0.43 | Volume preservation strength. |
+| `viscosity` | 0.22 | Velocity damping. |
 | `rate` | 1 | Target-scale response rate. |
-| `glob` | 0.28 | Shape regularisation blend. |
-| `rounding` | 0.72 | Inflation-driven radial rounding, blended in progressively as the body expands. |
-| `wx`, `wy` | 0.9, 0.3 | Half-width and half-height of the planar simulation bounds. |
-| `strict` | false | Selects the stronger of the two approximate contact responses. |
+| `glob` | 0.28 | Shape regularisation contribution. |
+| `rounding` | 0.72 | Inflation-driven radial rounding. |
+| `wx`, `wy`, `wz` | 0.9, 0.3, 0.18 | Half extents of the 3D simulation bounds. |
+| `friction` | 0.52 | Tangential contact friction. |
+| `restitution` | 0.02 | Contact bounce. |
+| `rebound` | 0.35 | Wall rebound; also contributes a small contact restitution. |
+| `collision` | true | Enable 3D body contacts. |
+| `selfCollision` | true | Enable sampled self-contact. |
 | `drag` | 0.04 | Additional velocity damping. |
-| `release` | 0.2 | Contact release adjustment. |
-| `rebound` | 0.35 | Contact rebound response. |
 
 ## Pressure and interaction helpers
 
-- `Rheon.setTargetScale(body, scale)` sets the linear scale target (clamped to 0.70–2.85).
-- `Rheon.setTargetVolumeRatio(body, ratio)` sets a target volume relative to rest volume. Internally, volume scales with the cube of the linear scale.
-- `Rheon.setCharge(body, charge)` sets the internal shape/charge control (clamped to 0–1.25).
-- `Rheon.setPlanarAcceleration(body, x, y)` sets the body's XY acceleration.
+- `Rheon.setTargetScale(body, scale)` sets a linear scale target.
+- `Rheon.setTargetVolumeRatio(body, ratio)` sets target volume relative to rest volume; linear scale is derived using the cube root.
+- `Rheon.setCharge(body, charge)` sets the charge control.
+- `Rheon.setAcceleration(body, x, y, z)` sets XYZ acceleration.
+- `Rheon.setPlanarAcceleration(body, x, y)` is the XY convenience form.
 
 ## Measurement and contacts
 
-- `Rheon.volume(body)` refreshes the body's centre and returns its signed volume in cubic world units.
-- `Rheon.collide(a, b, strict?, release?, rebound?)` performs one approximate pair-contact correction and returns the overlap amount.
+- `Rheon.volume(body)` returns signed volume in cubic world units.
+- `Rheon.collide(a, b)` performs one 3D pair-contact pass and returns the number of corrections.
+- `Rheon.backend` currently reports `cpu-xpbd`.
+- `Rheon.capabilities` reports the implemented solver features.
 
-## Important implementation note
+## Implementation notes
 
-This API deliberately exposes the body state because the artwork integrations need to drive pressure and forces from external input. That also means callers can put the solver into unstable states. Keep inputs finite, use sensible target ranges, and substep large time deltas.
+The current contact pipeline combines support-point vertex/triangle contact, an edge-edge fallback, and face-centroid fallback for difficult overlaps. Contact velocity response applies friction and low restitution. Adaptive substeps reduce tunnelling risk, but this is not exact continuous triangle-triangle collision detection.
+
+The CPU backend is intentional for this release. Critical Mass currently uses a WebGL render path; a separate GPU solver that requires per-frame readback may be slower than CPU XPBD for these relatively small meshes. GPU work should be benchmark-led and should ideally keep simulation and render buffers resident on the GPU.
