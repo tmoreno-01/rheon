@@ -1,39 +1,37 @@
 # Rheon
 
-**An experimental soft-body simulation project.**
+**A custom volumetric soft-body engine for real-time interactive artwork.**
 
-Rheon is a standalone home for the pressure-shell and soft-body physics work being developed alongside LifeAfterLogic's interactive artworks. The aim is to evolve it into a reusable, well-tested simulation core rather than keep physics code buried inside individual artwork pages.
+Rheon is LifeAfterLogic's own physics engine. It is being developed as a reusable engine, with Critical Mass as its first serious application. It is not a wrapper around NeDO, and it is not intended to depend on another soft-body product.
 
 ## Status
 
-**Version 0.2.0 — inflation-rounding and jelly-response refinement.** This release refines the CPU pressure-shell prototype currently used by Critical Mass. It gives the code a stable home, a small public API, tests, an example and an explicit development roadmap.
+**Version 0.3.0 — volumetric tetrahedral XPBD foundation.**
 
-It is not yet a production-ready general-purpose soft-body engine, and this release does **not** fix the known Critical Mass behaviour by itself.
+This is the first Rheon release that solves a genuinely volumetric tetrahedral mesh rather than treating the body as a surface shell.
 
-## What is in 0.2.0
+## What is in 0.3.0
 
-- Closed triangulated surface initialisation and validation.
-- Animated target volume, solved as a positional volume constraint.
-- Compliant edge stretch and shape regularisation.
-- Inflation-driven radial rounding, blending irregular silhouettes towards a fuller, softer profile as they expand.
-- Reduced damping at high softness settings for a more elastic, jelly-like response.
-- Broader, smoother support-contact distribution for more convincing squashing.
-- Approximate body-to-body support contacts.
-- Basic controls for target volume, charge and planar acceleration.
-- Node test suite and a browser wireframe example.
+- Tetrahedral elements with per-element volume constraints.
+- Unique volumetric edge constraints for stretch and shear resistance.
+- Pressure-driven linear scale targets, with target volume scaling cubically.
+- Inflation-driven radial rounding that blends irregular silhouettes towards a fuller profile.
+- Three-dimensional vertex/triangle contacts, with edge-edge and face-centroid fallbacks for difficult intersections.
+- Sampled surface self-collision, excluding adjacent topology.
+- Contact friction and restitution.
+- Adaptive time substeps based on surface velocity and contact thickness.
+- Three-dimensional simulation bounds and body measurements.
+- A CPU XPBD solver with an API designed to keep the engine independent from individual artwork pages.
 
 ## Current limitations
 
-Be clear about what this version does and does not do:
+This is a serious new foundation, not a claim that Rheon is already equivalent to Houdini Vellum.
 
-- The volume constraint is 3D, but body-to-body contact is currently resolved in the **XY plane** using support directions.
-- Z is constrained to a thin slab; this is a **2.5D** solver in its current use.
-- There is no surface self-collision.
-- There is no triangle-triangle continuous collision detection.
-- Contact response is an approximation, not a Houdini Vellum equivalent.
-- The solver is CPU-based and intended for relatively modest body counts.
-
-These are known architectural limits, not things to hide behind a version number.
+- The current solver is CPU-based.
+- Surface contact is sampled (vertex/triangle, edge/edge and face-centroid fallback); it is not exact continuous triangle-triangle collision detection.
+- Self-collision is sampled and uses a local surface neighbourhood. It needs further stress testing on heavily folded meshes.
+- The initial mesh must be a closed, consistently oriented surface with a valid tetrahedral fill. The automatic centroid fan is only appropriate for star-shaped meshes; use explicit tetrahedra for production meshes.
+- GPU acceleration is not included in 0.3.0. Critical Mass currently renders through Three.js WebGL; transferring simulation results back from a separate WebGPU device every frame could cost more than it saves. A GPU backend should be added only with a benchmarked GPU-resident simulation/render path.
 
 ## Quick start
 
@@ -48,25 +46,22 @@ const positions = [
   -.12,  .12, -.12,
    .12, -.12, -.12
 ];
-const triangles = [
-  0,2,1, 0,1,3, 0,3,2, 1,2,3
-];
+const surface = [0,2,1, 0,1,3, 0,3,2, 1,2,3];
 
-const body = Rheon.createBody(positions, triangles);
+// For a star-shaped closed surface, Rheon can create a centroid fan.
+const body = Rheon.createBody(positions, surface);
 
-// The argument is a volume ratio relative to the body's rest volume.
+// Production integrations should pass their actual tetrahedral fill:
+/// const body = Rheon.createBody(positions, tetrahedra, surface);
+
 Rheon.setTargetVolumeRatio(body, 1.35);
-
-Rheon.step([body], 1 / 60, {
-  iterations: 5,
-  wx: 1,
-  wy: 1
+Rheon.step([body], 1 / 120, {
+  iterations: 3,
+  wx: 1, wy: 1, wz: 1,
+  friction: .5,
+  selfCollision: true
 });
-
-console.log(Rheon.volume(body));
 ```
-
-The public API and default options are documented in [docs/API.md](docs/API.md).
 
 ## Run locally
 
@@ -77,26 +72,20 @@ npm test
 npm run check
 ```
 
-To view the browser example, serve the repository root over HTTP (ES modules do not work reliably from `file://`):
+Serve the repository root over HTTP to view the browser example.
 
-```sh
-python -m http.server 8000
-```
+## Relationship to LifeAfterLogic
 
-Then open `http://localhost:8000/examples/minimal.html`.
-
-## Relationship to the LifeAfterLogic projects
-
-- [Critical Mass v.18](https://github.com/tmoreno-01/thelab/blob/main/critical-mass/versions/v.17/index.html) currently loads the legacy `PressureShell` script and calls its `make()` and `step()` methods. See [the integration notes](docs/critical-mass-integration.md).
-- [Flock v.23](https://github.com/tmoreno-01/thelab/blob/main/flock/versions/v.23/index.html) and [Pressure Field v.21](https://github.com/tmoreno-01/thelab/blob/main/pressure-field/versions/v.21/index.html) use a separate NeDO WebGPU tetrahedral simulation path. That implementation is not bundled into this initial Rheon release.
-- The first Rheon source snapshot comes from [The Lab's pressure-shell module](https://github.com/tmoreno-01/thelab/blob/main/interactive-screens/pressure-shell.js).
-
-The plan is to compare approaches properly and evolve the engine around the requirements of the artworks, not blindly transplant code between them.
+- Critical Mass is the first artwork being migrated to Rheon. The artwork supplies its existing tetrahedral mesh directly to the engine.
+- Flock and Pressure Field are not being migrated as part of this release.
+- The standalone Rheon repository is the source of truth. The browser runtime copy in TheLab is kept in sync for deployment.
 
 ## Development priorities
 
-See [the roadmap](docs/roadmap.md). The important goals are reliable volume-driven inflation, convincing soft contact, stable separation, controllable angular motion, and predictable performance.
+1. Improve contact robustness and self-collision under large deformation.
+2. Profile dense Critical Mass scenes in real browsers and tune mesh/iteration budgets.
+3. Add a GPU backend only when end-to-end benchmarks show a real gain and the render path can avoid costly readback.
 
 ## Licensing
 
-The repository is public, but **no open-source licence has been selected yet**. Until a licence is added, the code remains under its default copyright; public visibility does not grant permission to reuse or redistribute it.
+The repository is public, but no open-source licence has been selected. Public visibility does not grant permission to reuse or redistribute the code.
