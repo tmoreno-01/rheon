@@ -189,25 +189,42 @@ const Rheon = (() => {
     for(let i=0;i<sv.length;i++){const v=sv[i],adj=near[v];count+=bestVertexTriangle(b,v,b,b.triangles,thickness,contacts,tri=>tri[0]===v||tri[1]===v||tri[2]===v||adj.has(tri[0])||adj.has(tri[1])||adj.has(tri[2]));}
     return count;
   }
+  function solveFaceCentroid(A,faceA,B,thickness,contacts){
+    const p=A.pos,ids=faceA.map(v=>v*3),x=(p[ids[0]]+p[ids[1]]+p[ids[2]])/3,y=(p[ids[0]+1]+p[ids[1]+1]+p[ids[2]+1])/3,z=(p[ids[0]+2]+p[ids[1]+2]+p[ids[2]+2])/3,inside=pointInside(B,x,y,z);
+    let best=null;
+    for(const tri of B.triangles){const q=B.pos,ia=tri[0]*3,ib=tri[1]*3,ic=tri[2]*3,ax=q[ia],ay=q[ia+1],az=q[ia+2],bx=q[ib],by=q[ib+1],bz=q[ib+2],cx=q[ic],cy=q[ic+1],cz=q[ic+2];
+      let nx=(by-ay)*(cz-az)-(bz-az)*(cy-ay),ny=(bz-az)*(cx-ax)-(bx-ax)*(cz-az),nz=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax),nl=Math.hypot(nx,ny,nz);if(nl<EPS)continue;nx/=nl;ny/=nl;nz/=nl;
+      const bary=closestPointTriangle(x,y,z,ax,ay,az,bx,by,bz,cx,cy,cz),qx=ax*bary[0]+bx*bary[1]+cx*bary[2],qy=ay*bary[0]+by*bary[1]+cy*bary[2],qz=az*bary[0]+bz*bary[1]+cz*bary[2],dx=x-qx,dy=y-qy,dz=z-qz,dist=Math.hypot(dx,dy,dz);
+      if(!best||dist<best.dist)best={tri,bary,nx,ny,nz,dist,dx,dy,dz};
+    }
+    if(!best||(!inside&&best.dist>=thickness)||(inside&&best.dist<1e-6))return 0;
+    let nx=best.nx,ny=best.ny,nz=best.nz,penetration;if(inside)penetration=best.dist+thickness;else{if(best.dist>EPS){nx=best.dx/best.dist;ny=best.dy/best.dist;nz=best.dz/best.dist}penetration=thickness-best.dist}
+    const barA=[1/3,1/3,1/3],barB=best.bary,wA=faceA.map(v=>A.invMass[v]),wB=best.tri.map(v=>B.invMass[v]),den=wA[0]/9+wA[1]/9+wA[2]/9+barB[0]*barB[0]*wB[0]+barB[1]*barB[1]*wB[1]+barB[2]*barB[2]*wB[2];if(den<EPS)return 0;
+    const dl=Math.min(penetration,Math.max(thickness*2.5,A.bound*.22))/den;for(let i=0;i<3;i++){const k=ids[i],w=wA[i]/3;p[k]+=nx*dl*w;p[k+1]+=ny*dl*w;p[k+2]+=nz*dl*w}
+    const q=B.pos;for(let i=0;i<3;i++){const k=best.tri[i]*3,w=barB[i]*wB[i];q[k]-=nx*dl*w;q[k+1]-=ny*dl*w;q[k+2]-=nz*dl*w}
+    if(contacts)contacts.push({type:'face',A,B,ea:faceA,eb:best.tri,baryA:barA,baryB:barB,nx,ny,nz});return 1;
+  }
   function solvePairContacts(a,b,thickness,contacts){
     if(a.max[0]+thickness<b.min[0]||b.max[0]+thickness<a.min[0]||a.max[1]+thickness<b.min[1]||b.max[1]+thickness<a.min[1]||a.max[2]+thickness<b.min[2]||b.max[2]+thickness<a.min[2])return 0;
     let count=0;
     for(let i=0;i<a.surfaceVertices.length;i++){const v=a.surfaceVertices[i],k=v*3;if(a.pos[k]<b.min[0]-thickness||a.pos[k]>b.max[0]+thickness||a.pos[k+1]<b.min[1]-thickness||a.pos[k+1]>b.max[1]+thickness||a.pos[k+2]<b.min[2]-thickness||a.pos[k+2]>b.max[2]+thickness)continue;count+=bestVertexTriangle(a,v,b,b.triangles,thickness,contacts,null);}
     for(let i=0;i<b.surfaceVertices.length;i++){const v=b.surfaceVertices[i],k=v*3;if(b.pos[k]<a.min[0]-thickness||b.pos[k]>a.max[0]+thickness||b.pos[k+1]<a.min[1]-thickness||b.pos[k+1]>a.max[1]+thickness||b.pos[k+2]<a.min[2]-thickness||b.pos[k+2]>a.max[2]+thickness)continue;count+=bestVertexTriangle(b,v,a,a.triangles,thickness,contacts,null);}
     for(const ea of a.surfaceEdges)for(const eb of b.surfaceEdges)count+=solveEdgeEdge(a,b,ea,eb,thickness,contacts);
+    for(const face of a.triangles)count+=solveFaceCentroid(a,face,b,thickness,contacts);
+    for(const face of b.triangles)count+=solveFaceCentroid(b,face,a,thickness,contacts);
     return count;
   }
   function applyContactVelocity(contacts,friction,restitution){
-    for(const c of contacts){
-      let A=c.A,B=c.B,pointsA,pointsB,weightsA,weightsB;
+    for(const c of contacts){const A=c.A,B=c.B;let pointsA,pointsB,weightsA,weightsB;
       if(c.type==='edge'){pointsA=c.ea;pointsB=c.eb;weightsA=[1-c.s,c.s];weightsB=[1-c.t,c.t];}
+      else if(c.type==='face'){pointsA=c.ea;pointsB=c.eb;weightsA=c.baryA;weightsB=c.baryB;}
       else{pointsA=[c.vertex];pointsB=c.tri;weightsA=[1];weightsB=c.bary;}
       let den=0,vax=0,vay=0,vaz=0,vbx=0,vby=0,vbz=0;
-      for(let i=0;i<pointsA.length;i++){const id=pointsA[i],w=A.invMass[id]*weightsA[i],k=id*3;den+=A.invMass[id]*weightsA[i]*weightsA[i];vax+=A.vel[k]*weightsA[i];vay+=A.vel[k+1]*weightsA[i];vaz+=A.vel[k+2]*weightsA[i];}
-      for(let i=0;i<pointsB.length;i++){const id=pointsB[i],w=B.invMass[id]*weightsB[i],k=id*3;den+=B.invMass[id]*weightsB[i]*weightsB[i];vbx+=B.vel[k]*weightsB[i];vby+=B.vel[k+1]*weightsB[i];vbz+=B.vel[k+2]*weightsB[i];}
+      for(let i=0;i<pointsA.length;i++){const id=pointsA[i],k=id*3;den+=A.invMass[id]*weightsA[i]*weightsA[i];vax+=A.vel[k]*weightsA[i];vay+=A.vel[k+1]*weightsA[i];vaz+=A.vel[k+2]*weightsA[i]}
+      for(let i=0;i<pointsB.length;i++){const id=pointsB[i],k=id*3;den+=B.invMass[id]*weightsB[i]*weightsB[i];vbx+=B.vel[k]*weightsB[i];vby+=B.vel[k+1]*weightsB[i];vbz+=B.vel[k+2]*weightsB[i]}
       if(den<EPS)continue;const rvx=vax-vbx,rvy=vay-vby,rvz=vaz-vbz,vn=rvx*c.nx+rvy*c.ny+rvz*c.nz;let jn=0;
-      if(vn<0){jn=-(1+restitution)*vn/den;const ix=c.nx*jn,iy=c.ny*jn,iz=c.nz*jn;for(let i=0;i<pointsA.length;i++){const id=pointsA[i],k=id*3,w=A.invMass[id]*weightsA[i];A.vel[k]+=ix*w;A.vel[k+1]+=iy*w;A.vel[k+2]+=iz*w;}for(let i=0;i<pointsB.length;i++){const id=pointsB[i],k=id*3,w=B.invMass[id]*weightsB[i];B.vel[k]-=ix*w;B.vel[k+1]-=iy*w;B.vel[k+2]-=iz*w;}}
-      const tx=rvx-vn*c.nx,ty=rvy-vn*c.ny,tz=rvz-vn*c.nz,tl=Math.hypot(tx,ty,tz);if(tl>EPS&&jn>0){const jt=Math.min(tl/den,friction*jn),ix=-tx/tl*jt,iy=-ty/tl*jt,iz=-tz/tl*jt;for(let i=0;i<pointsA.length;i++){const id=pointsA[i],k=id*3,w=A.invMass[id]*weightsA[i];A.vel[k]+=ix*w;A.vel[k+1]+=iy*w;A.vel[k+2]+=iz*w;}for(let i=0;i<pointsB.length;i++){const id=pointsB[i],k=id*3,w=B.invMass[id]*weightsB[i];B.vel[k]-=ix*w;B.vel[k+1]-=iy*w;B.vel[k+2]-=iz*w;}}
+      if(vn<0){jn=-(1+restitution)*vn/den;const ix=c.nx*jn,iy=c.ny*jn,iz=c.nz*jn;for(let i=0;i<pointsA.length;i++){const id=pointsA[i],k=id*3,w=A.invMass[id]*weightsA[i];A.vel[k]+=ix*w;A.vel[k+1]+=iy*w;A.vel[k+2]+=iz*w}for(let i=0;i<pointsB.length;i++){const id=pointsB[i],k=id*3,w=B.invMass[id]*weightsB[i];B.vel[k]-=ix*w;B.vel[k+1]-=iy*w;B.vel[k+2]-=iz*w}}
+      const tx=rvx-vn*c.nx,ty=rvy-vn*c.ny,tz=rvz-vn*c.nz,tl=Math.hypot(tx,ty,tz);if(tl>EPS&&jn>0){const jt=Math.min(tl/den,friction*jn),ix=-tx/tl*jt,iy=-ty/tl*jt,iz=-tz/tl*jt;for(let i=0;i<pointsA.length;i++){const id=pointsA[i],k=id*3,w=A.invMass[id]*weightsA[i];A.vel[k]+=ix*w;A.vel[k+1]+=iy*w;A.vel[k+2]+=iz*w}for(let i=0;i<pointsB.length;i++){const id=pointsB[i],k=id*3,w=B.invMass[id]*weightsB[i];B.vel[k]-=ix*w;B.vel[k+1]-=iy*w;B.vel[k+2]-=iz*w}}
     }
   }
   function solveWalls(b,o){
