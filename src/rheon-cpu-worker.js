@@ -1,4 +1,4 @@
-/* Rheon 0.8 CPU fallback worker. Keeps the render thread free of contact solves. */
+/* Rheon 0.10 CPU fallback worker. Keeps the render thread free of contact solves. */
 import Rheon from './rheon.js';
 let bodies=[],generation=0;
 self.onmessage=e=>{const m=e.data;try{
