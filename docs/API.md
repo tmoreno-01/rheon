@@ -57,6 +57,6 @@ The solver uses adaptive substeps based on velocity and contact thickness. A fix
 
 ## Implementation notes
 
-The current contact pipeline combines support-point vertex/triangle contact, an edge-edge fallback, and face-centroid fallback for difficult overlaps. Contact velocity response applies friction and low restitution. Adaptive substeps reduce tunnelling risk, but this is not exact continuous triangle-triangle collision detection.
+The current contact pipeline combines directional support-point vertex/triangle contact, a 3D support-plane fallback and local edge-edge fallback for difficult overlaps. Contact velocity response applies friction and low restitution. Adaptive substeps reduce tunnelling risk, but this is not exact continuous triangle-triangle collision detection.
 
 The CPU backend is intentional for this release. Critical Mass currently uses a WebGL render path; a separate GPU solver that requires per-frame readback may be slower than CPU XPBD for these relatively small meshes. GPU work should be benchmark-led and should ideally keep simulation and render buffers resident on the GPU.
