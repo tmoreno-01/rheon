@@ -6,9 +6,7 @@ Rheon is a standalone home for the pressure-shell and soft-body physics work bei
 
 ## Status
 
-<badge-placeholder/>
-
-**Version 0.1.0 — prototype extraction.** This first commit packages the CPU pressure-shell prototype currently used by Critical Mass. It gives the code a stable home, a small public API, tests, an example and an explicit development roadmap.
+**Version 0.1.0 — prototype extraction.** This first release packages the CPU pressure-shell prototype currently used by Critical Mass. It gives the code a stable home, a small public API, tests, an example and an explicit development roadmap.
 
 It is not yet a production-ready general-purpose soft-body engine, and this release does **not** fix the known Critical Mass behaviour by itself.
 
