@@ -206,11 +206,19 @@ const Rheon = (() => {
     const q=B.pos;for(let i=0;i<3;i++){const k=best.tri[i]*3,w=barB[i]*wB[i];q[k]-=nx*dl*w;q[k+1]-=ny*dl*w;q[k+2]-=nz*dl*w}
     if(contacts)contacts.push({type:'face',A,B,ea:faceA,eb:best.tri,baryA:barA,baryB:barB,nx,ny,nz});return 1;
   }
+  function supportVertices(body,dx,dy,dz){
+    const sv=body.surfaceVertices,c=body.center,rank=[[-Infinity,-1],[-Infinity,-1],[-Infinity,-1]];
+    for(let i=0;i<sv.length;i++){const v=sv[i],k=v*3,s=(body.pos[k]-c[0])*dx+(body.pos[k+1]-c[1])*dy+(body.pos[k+2]-c[2])*dz;
+      if(s>rank[0][0]){rank[2]=rank[1];rank[1]=rank[0];rank[0]=[s,v]}else if(s>rank[1][0]){rank[2]=rank[1];rank[1]=[s,v]}else if(s>rank[2][0])rank[2]=[s,v];
+    }
+    return rank.filter(x=>x[1]>=0).map(x=>x[1]);
+  }
   function solvePairContacts(a,b,thickness,contacts,deepFallback=false){
-    if(a.max[0]+thickness<b.min[0]||b.max[0]+thickness<a.min[0]||a.max[1]+thickness<b.min[1]||b.max[1]+thickness<a.min[1]||a.max[2]+thickness<b.min[2]||b.max[2]+thickness<a.min[2])return 0;
-    let count=0;
-    for(let i=0;i<a.surfaceVertices.length;i++){const v=a.surfaceVertices[i],k=v*3;if(a.pos[k]<b.min[0]-thickness||a.pos[k]>b.max[0]+thickness||a.pos[k+1]<b.min[1]-thickness||a.pos[k+1]>b.max[1]+thickness||a.pos[k+2]<b.min[2]-thickness||a.pos[k+2]>b.max[2]+thickness)continue;count+=bestVertexTriangle(a,v,b,b.triangles,thickness,contacts,null);}
-    for(let i=0;i<b.surfaceVertices.length;i++){const v=b.surfaceVertices[i],k=v*3;if(b.pos[k]<a.min[0]-thickness||b.pos[k]>a.max[0]+thickness||b.pos[k+1]<a.min[1]-thickness||b.pos[k+1]>a.max[1]+thickness||b.pos[k+2]<a.min[2]-thickness||b.pos[k+2]>a.max[2]+thickness)continue;count+=bestVertexTriangle(b,v,a,a.triangles,thickness,contacts,null);}
+    const dx=b.center[0]-a.center[0],dy=b.center[1]-a.center[1],dz=b.center[2]-a.center[2],d2=dx*dx+dy*dy+dz*dz,reach=a.bound+b.bound+thickness;
+    if(d2>reach*reach||a.max[0]+thickness<b.min[0]||b.max[0]+thickness<a.min[0]||a.max[1]+thickness<b.min[1]||b.max[1]+thickness<a.min[1]||a.max[2]+thickness<b.min[2]||b.max[2]+thickness<a.min[2])return 0;
+    const len=Math.hypot(dx,dy,dz)||1,nx=dx/len,ny=dy/len,nz=dz/len,va=supportVertices(a,nx,ny,nz),vb=supportVertices(b,-nx,-ny,-nz);let count=0;
+    for(const v of va)count+=bestVertexTriangle(a,v,b,b.triangles,thickness,contacts,null);
+    for(const v of vb)count+=bestVertexTriangle(b,v,a,a.triangles,thickness,contacts,null);
     if(count===0&&deepFallback){for(const face of a.triangles)count+=solveFaceCentroid(a,face,b,thickness,contacts);for(const face of b.triangles)count+=solveFaceCentroid(b,face,a,thickness,contacts);}
     if(count===0&&deepFallback){for(const ea of a.surfaceEdges)for(const eb of b.surfaceEdges)count+=solveEdgeEdge(a,b,ea,eb,thickness,contacts);}
     return count;
