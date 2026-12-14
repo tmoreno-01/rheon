@@ -16,7 +16,7 @@ This is the first Rheon release that solves a genuinely volumetric tetrahedral m
 - Unique volumetric edge constraints for stretch and shear resistance.
 - Pressure-driven linear scale targets, with target volume scaling cubically.
 - Inflation-driven radial rounding that blends irregular silhouettes towards a fuller profile.
-- Three-dimensional vertex/triangle contacts, with edge-edge and face-centroid fallbacks for difficult intersections.
+- Three-dimensional vertex/triangle contacts, a 3D support-plane fallback and local edge-edge fallback for difficult intersections.
 - Sampled surface self-collision, excluding adjacent topology.
 - Contact friction and restitution.
 - Adaptive time substeps based on surface velocity and contact thickness.
@@ -28,7 +28,7 @@ This is the first Rheon release that solves a genuinely volumetric tetrahedral m
 This is a serious new foundation, not a claim that Rheon is already equivalent to Houdini Vellum.
 
 - The current solver is CPU-based.
-- Surface contact is sampled (vertex/triangle, edge/edge and face-centroid fallback); it is not exact continuous triangle-triangle collision detection.
+- Surface contact is sampled (support-point vertex/triangle, support-plane and local edge-edge fallback); it is not exact continuous triangle-triangle collision detection.
 - Self-collision is sampled and uses a local surface neighbourhood. It needs further stress testing on heavily folded meshes.
 - The initial mesh must be a closed, consistently oriented surface with a valid tetrahedral fill. The automatic centroid fan is only appropriate for star-shaped meshes; use explicit tetrahedra for production meshes.
 - GPU acceleration is not included in 0.3.0. Critical Mass currently renders through Three.js WebGL; transferring simulation results back from a separate WebGPU device every frame could cost more than it saves. A GPU backend should be added only with a benchmarked GPU-resident simulation/render path.
