@@ -68,3 +68,24 @@ test('simulation remains finite during sustained motion and pressure changes', (
   for (const value of body.pos) assert.ok(Number.isFinite(value));
   for (const value of body.vel) assert.ok(Number.isFinite(value));
 });
+
+
+test('inflation rounding option remains stable for irregular bodies', () => {
+  const body = bodyAt();
+  Rheon.setTargetScale(body, 1.8);
+  for (let i = 0; i < 360; i++) Rheon.step([body], 1 / 120, {
+    ...Rheon.defaults, wx: 1.2, wy: 1.2, soft: 1.4, rounding: 1,
+    viscosity: .02, bulk: .46, rate: 1.2, glob: .1
+  });
+  for (const value of body.pos) assert.ok(Number.isFinite(value));
+  assert.ok(Number.isFinite(Rheon.volume(body)));
+});
+
+test('rounding can be disabled without changing finite solver behaviour', () => {
+  const body = bodyAt();
+  Rheon.setTargetScale(body, 1.4);
+  for (let i = 0; i < 240; i++) Rheon.step([body], 1 / 120, {
+    ...Rheon.defaults, wx: 1.2, wy: 1.2, rounding: 0
+  });
+  for (const value of body.pos) assert.ok(Number.isFinite(value));
+});
