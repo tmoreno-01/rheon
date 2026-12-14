@@ -1,6 +1,6 @@
 # API
 
-Rheon 0.1.0 is an ES module:
+Rheon 0.2.0 is an ES module:
 
 ```js
 import Rheon from './src/rheon.js';
@@ -34,6 +34,7 @@ Options (all optional):
 | `viscosity` | 0.45 | Velocity damping. |
 | `rate` | 1 | Target-scale response rate. |
 | `glob` | 0.28 | Shape regularisation blend. |
+| `rounding` | 0.72 | Inflation-driven radial rounding, blended in progressively as the body expands. |
 | `wx`, `wy` | 0.9, 0.3 | Half-width and half-height of the planar simulation bounds. |
 | `strict` | false | Selects the stronger of the two approximate contact responses. |
 | `drag` | 0.04 | Additional velocity damping. |
