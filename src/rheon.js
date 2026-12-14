@@ -133,30 +133,38 @@ const Rheon = (() => {
         if(d6>=0&&d5<=d6){u=0;v=0;w=1}else{const vb=d5*d2-d1*d6;if(vb<=0&&d2>=0&&d6<=0){const t=d2/(d2-d6);u=1-t;v=0;w=t}else{const va=d3*d6-d5*d4;if(va<=0&&(d4-d3)>=0&&(d5-d6)>=0){const t=(d4-d3)/((d4-d3)+(d5-d6));u=0;v=1-t;w=t}else{const den=1/(va+vb+vc);v=vb*den;w=vc*den;u=1-v-w}}}}}}
     return [u,v,w];
   }
-  function solveVertexTriangle(A,vertex,B,tri,thickness,contacts){
+  function contactCandidate(A,vertex,B,tri,thickness){
     const p=A.pos,q=B.pos,vi=vertex*3,ia=tri[0]*3,ib=tri[1]*3,ic=tri[2]*3,ax=q[ia],ay=q[ia+1],az=q[ia+2],bx=q[ib],by=q[ib+1],bz=q[ib+2],cx=q[ic],cy=q[ic+1],cz=q[ic+2];
-    let nx=(by-ay)*(cz-az)-(bz-az)*(cy-ay),ny=(bz-az)*(cx-ax)-(bx-ax)*(cz-az),nz=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax),nl=Math.hypot(nx,ny,nz);if(nl<EPS)return 0;nx/=nl;ny/=nl;nz/=nl;
+    let nx=(by-ay)*(cz-az)-(bz-az)*(cy-ay),ny=(bz-az)*(cx-ax)-(bx-ax)*(cz-az),nz=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax),nl=Math.hypot(nx,ny,nz);if(nl<EPS)return null;nx/=nl;ny/=nl;nz/=nl;
     const bary=closestPointTriangle(p[vi],p[vi+1],p[vi+2],ax,ay,az,bx,by,bz,cx,cy,cz),qx=ax*bary[0]+bx*bary[1]+cx*bary[2],qy=ay*bary[0]+by*bary[1]+cy*bary[2],qz=az*bary[0]+bz*bary[1]+cz*bary[2],dx=p[vi]-qx,dy=p[vi+1]-qy,dz=p[vi+2]-qz,dist=Math.hypot(dx,dy,dz),signed=dx*nx+dy*ny+dz*nz;
-    if(signed>=thickness)return 0;
-    const wa=A.invMass[vertex],wb0=B.invMass[tri[0]],wb1=B.invMass[tri[1]],wb2=B.invMass[tri[2]],den=wa+bary[0]*bary[0]*wb0+bary[1]*bary[1]*wb1+bary[2]*bary[2]*wb2;
+    if(signed>=thickness)return null;
+    return {A,vertex,B,tri,bary,nx,ny,nz,dist,signed,ia,ib,ic};
+  }
+  function applyVertexTriangle(c,thickness,contacts){
+    const A=c.A,B=c.B,p=A.pos,q=B.pos,wa=A.invMass[c.vertex],wb0=B.invMass[c.tri[0]],wb1=B.invMass[c.tri[1]],wb2=B.invMass[c.tri[2]],bar=c.bary,den=wa+bar[0]*bar[0]*wb0+bar[1]*bar[1]*wb1+bar[2]*bar[2]*wb2;
     if(den<EPS)return 0;
-    const penetration=Math.min(thickness-signed,Math.max(thickness*2.5,A.bound*.22)),dl=penetration/den;
-    p[vi]+=nx*dl*wa;p[vi+1]+=ny*dl*wa;p[vi+2]+=nz*dl*wa;
-    q[ia]-=nx*dl*bary[0]*wb0;q[ia+1]-=ny*dl*bary[0]*wb0;q[ia+2]-=nz*dl*bary[0]*wb0;
-    q[ib]-=nx*dl*bary[1]*wb1;q[ib+1]-=ny*dl*bary[1]*wb1;q[ib+2]-=nz*dl*bary[1]*wb1;
-    q[ic]-=nx*dl*bary[2]*wb2;q[ic+1]-=ny*dl*bary[2]*wb2;q[ic+2]-=nz*dl*bary[2]*wb2;
-    if(contacts)contacts.push({A,vertex,B,tri,bary,nx,ny,nz});return penetration;
+    const penetration=Math.min(thickness-c.signed,Math.max(thickness*2.5,A.bound*.22)),dl=penetration/den,k=c.vertex*3;
+    p[k]+=c.nx*dl*wa;p[k+1]+=c.ny*dl*wa;p[k+2]+=c.nz*dl*wa;
+    q[c.ia]-=c.nx*dl*bar[0]*wb0;q[c.ia+1]-=c.ny*dl*bar[0]*wb0;q[c.ia+2]-=c.nz*dl*bar[0]*wb0;
+    q[c.ib]-=c.nx*dl*bar[1]*wb1;q[c.ib+1]-=c.ny*dl*bar[1]*wb1;q[c.ib+2]-=c.nz*dl*bar[1]*wb1;
+    q[c.ic]-=c.nx*dl*bar[2]*wb2;q[c.ic+1]-=c.ny*dl*bar[2]*wb2;q[c.ic+2]-=c.nz*dl*bar[2]*wb2;
+    if(contacts)contacts.push(c);return 1;
+  }
+  function bestVertexTriangle(A,vertex,B,triangles,thickness,contacts,skip){
+    let best=null;
+    for(let j=0;j<triangles.length;j++){const tri=triangles[j];if(skip&&skip(tri))continue;const candidate=contactCandidate(A,vertex,B,tri,thickness);if(candidate&&(!best||candidate.dist<best.dist))best=candidate;}
+    return best?applyVertexTriangle(best,thickness,contacts):0;
   }
   function solveSelfContacts(b,thickness,contacts){
-    const sv=b.surfaceVertices,tris=b.triangles,near=b.neighbours;let count=0;
-    for(let i=0;i<sv.length;i++){const v=sv[i],adj=near[v];for(let j=0;j<tris.length;j++){const t=tris[j];if(t[0]===v||t[1]===v||t[2]===v||adj.has(t[0])||adj.has(t[1])||adj.has(t[2]))continue;count+=solveVertexTriangle(b,v,b,t,thickness,contacts)}}
+    const sv=b.surfaceVertices,near=b.neighbours;let count=0;
+    for(let i=0;i<sv.length;i++){const v=sv[i],adj=near[v];count+=bestVertexTriangle(b,v,b,b.triangles,thickness,contacts,tri=>tri[0]===v||tri[1]===v||tri[2]===v||adj.has(tri[0])||adj.has(tri[1])||adj.has(tri[2]));}
     return count;
   }
   function solvePairContacts(a,b,thickness,contacts){
     if(a.max[0]+thickness<b.min[0]||b.max[0]+thickness<a.min[0]||a.max[1]+thickness<b.min[1]||b.max[1]+thickness<a.min[1]||a.max[2]+thickness<b.min[2]||b.max[2]+thickness<a.min[2])return 0;
     let count=0;
-    for(let i=0;i<a.surfaceVertices.length;i++){const v=a.surfaceVertices[i],k=v*3;if(a.pos[k]<b.min[0]-thickness||a.pos[k]>b.max[0]+thickness||a.pos[k+1]<b.min[1]-thickness||a.pos[k+1]>b.max[1]+thickness||a.pos[k+2]<b.min[2]-thickness||a.pos[k+2]>b.max[2]+thickness)continue;for(let j=0;j<b.triangles.length;j++)count+=solveVertexTriangle(a,v,b,b.triangles[j],thickness,contacts)}
-    for(let i=0;i<b.surfaceVertices.length;i++){const v=b.surfaceVertices[i],k=v*3;if(b.pos[k]<a.min[0]-thickness||b.pos[k]>a.max[0]+thickness||b.pos[k+1]<a.min[1]-thickness||b.pos[k+1]>a.max[1]+thickness||b.pos[k+2]<a.min[2]-thickness||b.pos[k+2]>a.max[2]+thickness)continue;for(let j=0;j<a.triangles.length;j++)count+=solveVertexTriangle(b,v,a,a.triangles[j],thickness,contacts)}
+    for(let i=0;i<a.surfaceVertices.length;i++){const v=a.surfaceVertices[i],k=v*3;if(a.pos[k]<b.min[0]-thickness||a.pos[k]>b.max[0]+thickness||a.pos[k+1]<b.min[1]-thickness||a.pos[k+1]>b.max[1]+thickness||a.pos[k+2]<b.min[2]-thickness||a.pos[k+2]>b.max[2]+thickness)continue;count+=bestVertexTriangle(a,v,b,b.triangles,thickness,contacts,null);}
+    for(let i=0;i<b.surfaceVertices.length;i++){const v=b.surfaceVertices[i],k=v*3;if(b.pos[k]<a.min[0]-thickness||b.pos[k]>a.max[0]+thickness||b.pos[k+1]<a.min[1]-thickness||b.pos[k+1]>a.max[1]+thickness||b.pos[k+2]<a.min[2]-thickness||b.pos[k+2]>a.max[2]+thickness)continue;count+=bestVertexTriangle(b,v,a,a.triangles,thickness,contacts,null);}
     return count;
   }
   function applyContactVelocity(contacts,friction,restitution){
