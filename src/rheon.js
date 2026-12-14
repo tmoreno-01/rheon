@@ -148,7 +148,7 @@ const Rheon = (() => {
   }
   function applyVertexTriangle(c,penetration,contacts){
     const A=c.A,B=c.B,p=A.pos,q=B.pos,wa=A.invMass[c.vertex],bar=c.bary,wb0=B.invMass[c.tri[0]],wb1=B.invMass[c.tri[1]],wb2=B.invMass[c.tri[2]],den=wa+bar[0]*bar[0]*wb0+bar[1]*bar[1]*wb1+bar[2]*bar[2]*wb2;
-    if(den<EPS)return 0;const dl=Math.min(penetration,Math.max(.002,A.bound*.22))/den,k=c.vertex*3;
+    if(den<EPS)return 0;const dl=Math.min(penetration,Math.max(.0005,thickness*.45))/den,k=c.vertex*3;
     p[k]+=c.nx*dl*wa;p[k+1]+=c.ny*dl*wa;p[k+2]+=c.nz*dl*wa;
     q[c.ia]-=c.nx*dl*bar[0]*wb0;q[c.ia+1]-=c.ny*dl*bar[0]*wb0;q[c.ia+2]-=c.nz*dl*bar[0]*wb0;
     q[c.ib]-=c.nx*dl*bar[1]*wb1;q[c.ib+1]-=c.ny*dl*bar[1]*wb1;q[c.ib+2]-=c.nz*dl*bar[1]*wb1;
@@ -182,7 +182,7 @@ const Rheon = (() => {
       const mx=(p[a0]+p[a1])*.5-b.center[0],my=(p[a0+1]+p[a1+1])*.5-b.center[1],mz=(p[a0+2]+p[a1+2])*.5-b.center[2];if(nx*mx+ny*my+nz*mz<0){nx=-nx;ny=-ny;nz=-nz}
     }
     const wa0=a.invMass[ea[0]],wa1=a.invMass[ea[1]],wb0=b.invMass[eb[0]],wb1=b.invMass[eb[1]],ca=1-cp.s,cb=cp.s,cc=1-cp.t,cd=cp.t,den=wa0*ca*ca+wa1*cb*cb+wb0*cc*cc+wb1*cd*cd;if(den<EPS)return 0;
-    const dl=(thickness-dist)/den;p[a0]+=nx*dl*wa0*ca;p[a0+1]+=ny*dl*wa0*ca;p[a0+2]+=nz*dl*wa0*ca;p[a1]+=nx*dl*wa1*cb;p[a1+1]+=ny*dl*wa1*cb;p[a1+2]+=nz*dl*wa1*cb;
+    const dl=Math.min(thickness-dist,thickness*.45)/den;p[a0]+=nx*dl*wa0*ca;p[a0+1]+=ny*dl*wa0*ca;p[a0+2]+=nz*dl*wa0*ca;p[a1]+=nx*dl*wa1*cb;p[a1+1]+=ny*dl*wa1*cb;p[a1+2]+=nz*dl*wa1*cb;
     q[b0]-=nx*dl*wb0*cc;q[b0+1]-=ny*dl*wb0*cc;q[b0+2]-=nz*dl*wb0*cc;q[b1]-=nx*dl*wb1*cd;q[b1+1]-=ny*dl*wb1*cd;q[b1+2]-=nz*dl*wb1*cd;
     if(contacts)contacts.push({type:'edge',A:a,B:b,ea,eb,s:cp.s,t:cp.t,nx,ny,nz});return 1;
   }
@@ -202,7 +202,7 @@ const Rheon = (() => {
     if(!best||(!inside&&best.dist>=thickness)||(inside&&best.dist<1e-6))return 0;
     let nx=best.nx,ny=best.ny,nz=best.nz,penetration;if(inside)penetration=best.dist+thickness;else{if(best.dist>EPS){nx=best.dx/best.dist;ny=best.dy/best.dist;nz=best.dz/best.dist}penetration=thickness-best.dist}
     const barA=[1/3,1/3,1/3],barB=best.bary,wA=faceA.map(v=>A.invMass[v]),wB=best.tri.map(v=>B.invMass[v]),den=wA[0]/9+wA[1]/9+wA[2]/9+barB[0]*barB[0]*wB[0]+barB[1]*barB[1]*wB[1]+barB[2]*barB[2]*wB[2];if(den<EPS)return 0;
-    const dl=Math.min(penetration,Math.max(thickness*2.5,A.bound*.22))/den;for(let i=0;i<3;i++){const k=ids[i],w=wA[i]/3;p[k]+=nx*dl*w;p[k+1]+=ny*dl*w;p[k+2]+=nz*dl*w}
+    const dl=Math.min(penetration,thickness*.45)/den;for(let i=0;i<3;i++){const k=ids[i],w=wA[i]/3;p[k]+=nx*dl*w;p[k+1]+=ny*dl*w;p[k+2]+=nz*dl*w}
     const q=B.pos;for(let i=0;i<3;i++){const k=best.tri[i]*3,w=barB[i]*wB[i];q[k]-=nx*dl*w;q[k+1]-=ny*dl*w;q[k+2]-=nz*dl*w}
     if(contacts)contacts.push({type:'face',A,B,ea:faceA,eb:best.tri,baryA:barA,baryB:barB,nx,ny,nz});return 1;
   }
@@ -217,7 +217,8 @@ const Rheon = (() => {
     return count;
   }
   function applyContactVelocity(contacts,friction,restitution){
-    for(const c of contacts){const A=c.A,B=c.B;let pointsA,pointsB,weightsA,weightsB;
+    const seen=new Set();
+    for(const c of contacts){const A=c.A,B=c.B;if(A===B)continue;const key=c.type==='vertex'?'v:'+c.vertex+':'+c.tri.join(','):c.type==='edge'?'e:'+c.ea.join(',')+':'+c.eb.join(','):'f:'+c.ea.join(',')+':'+c.eb.join(',');if(seen.has(key))continue;seen.add(key);let pointsA,pointsB,weightsA,weightsB;
       if(c.type==='edge'){pointsA=c.ea;pointsB=c.eb;weightsA=[1-c.s,c.s];weightsB=[1-c.t,c.t];}
       else if(c.type==='face'){pointsA=c.ea;pointsB=c.eb;weightsA=c.baryA;weightsB=c.baryB;}
       else{pointsA=[c.vertex];pointsB=c.tri;weightsA=[1];weightsB=c.bary;}
