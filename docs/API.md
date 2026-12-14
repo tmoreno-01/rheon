@@ -39,6 +39,7 @@ The solver uses adaptive substeps based on velocity and contact thickness. A fix
 | `rebound` | 0.35 | Wall rebound; also contributes a small contact restitution. |
 | `release` | 0.2 | Scales the contact reach for pressure-release behaviour. |
 | `collision` | true | Enable 3D body contacts. |
+| `strict` | false | Adds one solver iteration and refreshes body contacts every frame. |
 | `selfCollision` | true | Enable sampled self-contact. |
 | `drag` | 0.04 | Additional velocity damping. |
 
