@@ -157,9 +157,8 @@ const Rheon = (() => {
   }
   function bestVertexTriangle(A,vertex,B,triangles,thickness,contacts,skip){
     let best=null;for(let j=0;j<triangles.length;j++){const tri=triangles[j];if(skip&&skip(tri))continue;const candidate=contactCandidate(A,vertex,B,tri);if(candidate&&(!best||candidate.dist<best.dist))best=candidate;}
-    if(!best)return 0;const k=vertex*3,dx=A.pos[k]-B.center[0],dy=A.pos[k+1]-B.center[1],dz=A.pos[k+2]-B.center[2],len=Math.hypot(dx,dy,dz)||1;
-    const self=A===B,inside=self?pointInside(B,A.pos[k]+dx/len*thickness*.65,A.pos[k+1]+dy/len*thickness*.65,A.pos[k+2]+dz/len*thickness*.65):pointInside(B,A.pos[k],A.pos[k+1],A.pos[k+2]);
-    if(self&&!inside)return 0;
+    if(!best)return 0;const k=vertex*3,rx=A.pos[k]-B.center[0],ry=A.pos[k+1]-B.center[1],rz=A.pos[k+2]-B.center[2],inside=best.dx*rx+best.dy*ry+best.dz*rz<0;
+    if(A===B&&!inside)return 0;
     if(inside){if(best.dist<1e-6)return 0;return applyVertexTriangle(best,best.dist+thickness,contacts,thickness)}
     if(best.dist>=thickness)return 0;if(best.dist>EPS){best.nx=best.dx/best.dist;best.ny=best.dy/best.dist;best.nz=best.dz/best.dist}
     return applyVertexTriangle(best,thickness-best.dist,contacts,thickness);
@@ -192,14 +191,14 @@ const Rheon = (() => {
     return count;
   }
   function solveFaceCentroid(A,faceA,B,thickness,contacts){
-    const p=A.pos,ids=faceA.map(v=>v*3),x=(p[ids[0]]+p[ids[1]]+p[ids[2]])/3,y=(p[ids[0]+1]+p[ids[1]+1]+p[ids[2]+1])/3,z=(p[ids[0]+2]+p[ids[1]+2]+p[ids[2]+2])/3,inside=pointInside(B,x,y,z);
+    const p=A.pos,ids=faceA.map(v=>v*3),x=(p[ids[0]]+p[ids[1]]+p[ids[2]])/3,y=(p[ids[0]+1]+p[ids[1]+1]+p[ids[2]+1])/3,z=(p[ids[0]+2]+p[ids[1]+2]+p[ids[2]+2])/3;
     let best=null;
     for(const tri of B.triangles){const q=B.pos,ia=tri[0]*3,ib=tri[1]*3,ic=tri[2]*3,ax=q[ia],ay=q[ia+1],az=q[ia+2],bx=q[ib],by=q[ib+1],bz=q[ib+2],cx=q[ic],cy=q[ic+1],cz=q[ic+2];
       let nx=(by-ay)*(cz-az)-(bz-az)*(cy-ay),ny=(bz-az)*(cx-ax)-(bx-ax)*(cz-az),nz=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax),nl=Math.hypot(nx,ny,nz);if(nl<EPS)continue;nx/=nl;ny/=nl;nz/=nl;
       const bary=closestPointTriangle(x,y,z,ax,ay,az,bx,by,bz,cx,cy,cz),qx=ax*bary[0]+bx*bary[1]+cx*bary[2],qy=ay*bary[0]+by*bary[1]+cy*bary[2],qz=az*bary[0]+bz*bary[1]+cz*bary[2],dx=x-qx,dy=y-qy,dz=z-qz,dist=Math.hypot(dx,dy,dz);
       if(!best||dist<best.dist)best={tri,bary,nx,ny,nz,dist,dx,dy,dz};
     }
-    if(!best||(!inside&&best.dist>=thickness)||(inside&&best.dist<1e-6))return 0;
+    if(!best)return 0;const inside=(best.dx*(x-B.center[0])+best.dy*(y-B.center[1])+best.dz*(z-B.center[2]))<0;if(!inside&&best.dist>=thickness)return 0;if(inside&&best.dist<1e-6)return 0;
     let nx=best.nx,ny=best.ny,nz=best.nz,penetration;if(inside)penetration=best.dist+thickness;else{if(best.dist>EPS){nx=best.dx/best.dist;ny=best.dy/best.dist;nz=best.dz/best.dist}penetration=thickness-best.dist}
     const barA=[1/3,1/3,1/3],barB=best.bary,wA=faceA.map(v=>A.invMass[v]),wB=best.tri.map(v=>B.invMass[v]),den=wA[0]/9+wA[1]/9+wA[2]/9+barB[0]*barB[0]*wB[0]+barB[1]*barB[1]*wB[1]+barB[2]*barB[2]*wB[2];if(den<EPS)return 0;
     const dl=Math.min(penetration,thickness*.45)/den;for(let i=0;i<3;i++){const k=ids[i],w=wA[i]/3;p[k]+=nx*dl*w;p[k+1]+=ny*dl*w;p[k+2]+=nz*dl*w}
