@@ -18,7 +18,7 @@ function bodyAt(x = 0) {
 
 test('creates a closed, consistently oriented tetrahedral body', () => {
   const body = bodyAt();
-  assert.equal(body.n, 4);
+  assert.equal(body.n, 5); // four surface vertices plus the generated volume-centre node
   assert.ok(Number.isFinite(Rheon.volume(body)));
   assert.ok(Math.abs(Rheon.volume(body)) > 1e-8);
 });
