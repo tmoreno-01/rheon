@@ -9,7 +9,7 @@ const base = [
    .12, -.12, -.12
 ];
 const faces = [0,2,1, 0,1,3, 0,3,2, 1,2,3];
-const options = { ...Rheon.defaults, wx: 1.2, wy: 1.2 };
+const options = { ...Rheon.defaults, wx: 1.2, wy: 1.2, wz: 1.2 };
 
 function bodyAt(x = 0) {
   const positions = base.map((v, i) => v + (i % 3 === 0 ? x : 0));
@@ -88,4 +88,38 @@ test('rounding can be disabled without changing finite solver behaviour', () => 
     ...Rheon.defaults, wx: 1.2, wy: 1.2, rounding: 0
   });
   for (const value of body.pos) assert.ok(Number.isFinite(value));
+});
+
+test('explicit tetrahedral mesh preserves volumetric connectivity', () => {
+  const body = Rheon.createBody(base, [0,1,2,3], faces);
+  assert.equal(body.tets.length, 4);
+  assert.equal(body.surface.length, faces.length);
+  assert.ok(body.edges.length >= 6);
+  assert.ok(body.restVolume > 0);
+});
+
+test('3D contacts detect overlap along the depth axis', () => {
+  const a = bodyAt(0);
+  const shifted = base.map((v, i) => v + (i % 3 === 2 ? .08 : 0));
+  const b = Rheon.createBody(shifted, faces);
+  const before = a.pos.slice();
+  const contacts = Rheon.collide(a, b);
+  assert.ok(contacts > 0);
+  assert.notDeepEqual([...a.pos], [...before]);
+  assert.ok(Number.isFinite(a.center[2]));
+  assert.ok(Number.isFinite(b.center[2]));
+});
+
+test('adaptive 3D contact stepping remains finite under overlapping motion', () => {
+  const a = bodyAt(0);
+  const shifted = base.map((v, i) => v + (i % 3 === 2 ? .08 : 0));
+  const b = Rheon.createBody(shifted, faces);
+  for (let i = 0; i < 120; i++) Rheon.step([a, b], 1 / 120, {
+    ...options, iterations: 4, friction: .6, restitution: .02
+  });
+  for (const body of [a, b]) {
+    for (const value of body.pos) assert.ok(Number.isFinite(value));
+    for (const value of body.vel) assert.ok(Number.isFinite(value));
+    assert.ok(Number.isFinite(Rheon.volume(body)));
+  }
 });
