@@ -1,38 +1,50 @@
 # Critical Mass integration notes
 
-## Current source state
+## Rheon 0.3.0 integration contract
 
-The current archived artwork is [Critical Mass v.17](https://github.com/tmoreno-01/thelab/blob/main/critical-mass/versions/v.17/index.html).
+Critical Mass is the first artwork being migrated to the standalone Rheon engine. The artwork already generates a volumetric cage, including explicit tetrahedron connectivity and an outer surface triangle list.
 
-It loads [`interactive-screens/pressure-shell.js`](https://github.com/tmoreno-01/thelab/blob/main/interactive-screens/pressure-shell.js) and creates each body with:
+The integration should create each body using:
 
 ```js
-PressureShell.make(pos, data.surface, data.n)
+const body = Rheon.createBody(data.positions, data.tetrahedra, data.surface);
 ```
 
-The frame update calls `PressureShell.step(shells, dt, options)` after computing gesture charge, neighbour propagation, target scale and planar acceleration.
+The visible skin must be driven directly from `body.pos`. Do not keep a separate, unsynchronised position array.
 
-The current gesture path is already intended to affect inflation: cursor/hand influence is sampled into a charge value, propagated to nearby bodies, and used to raise each body's `goal`. The volume solver then aims for `V0 * scale^3`.
+Each frame, the artwork calculates pressure, neighbour influence, gesture charge and target scale, then calls:
 
-## Structural limitations visible in the current solver
+```js
+Rheon.step(bodies, dt, {
+  iterations: 3,
+  soft,
+  bulk,
+  viscosity,
+  rate,
+  rounding,
+  friction,
+  restitution,
+  wx,
+  wy,
+  wz,
+  selfCollision: true
+});
+```
 
-The present implementation is a useful prototype, but it is not a full volumetric soft-body solver:
+The Rheon repository is the source of truth. The browser runtime copy in TheLab must be copied from the same source revision whenever Rheon changes.
 
-- Pair contacts are resolved in XY using support directions and a broad-phase circle bound.
-- Z is clamped to a thin slab.
-- There is no triangle-triangle continuous collision detection.
-- There is no surface self-contact.
-- Angular damping is a lightweight planar correction, not a full angular constraint system.
-- The mesh stretch and volume constraints are solved positionally on the CPU.
+## Physics model
 
-These limitations are real in the source. They are plausible areas to investigate against the reported endless spinning, weak interaction response and lack of convincing squish, but they are **not a verified root-cause diagnosis**.
+- Each tetrahedron has a volume constraint.
+- Unique tetrahedral edges resist stretch and shear.
+- Target linear scale controls target tetrahedral volume cubically.
+- Inflation rounding blends the rest radial profile towards a rounder profile as the body expands.
+- 3D contact combines surface vertex/triangle queries with edge-edge and face-centroid fallbacks.
+- Sampled self-collision excludes the vertex's immediate surface neighbourhood.
+- Contact velocity response provides friction and low restitution.
+- Adaptive substeps increase temporal resolution when surface velocity is high.
 
-## Safe integration plan
+## Known limits
 
-1. Keep the current Critical Mass artwork version intact as a baseline.
-2. Test Rheon independently against the included closed-mesh, volume-response, contact and finite-state tests.
-3. Add a Critical Mass adapter that maps the artwork's existing `PressureShell` calls to the Rheon API.
-4. Test the adapter in a new artwork version, not by overwriting v.17.
-5. Only replace the solver after checking cursor/hand inflation, dense packing, body separation, rotation, frame time and desktop/mobile behaviour.
+Rheon 0.3.0 is not a full Houdini Vellum equivalent. Exact continuous triangle-triangle CCD, robust arbitrary non-star-shaped tetrahedralisation, and a GPU-resident solver/render path remain future work. The current engine is CPU XPBD and must be profiled with the actual Critical Mass population and browser before increasing mesh resolution or solver iterations.
 
-Rheon 0.1.0 is currently a packaged starting point for the same pressure-shell core. It does not yet resolve the Critical Mass issues.
