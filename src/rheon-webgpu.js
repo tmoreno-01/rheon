@@ -1,4 +1,4 @@
-/* Rheon WebGPU 0.2 — experimental GPU-resident tetrahedral Jacobi solver.
+/* Rheon WebGPU 0.6 — experimental GPU-resident tetrahedral Jacobi solver.
    Positions, previous positions, body AABBs, elastic constraints, contact corrections
    and indexed surface rendering stay on the device. No mapAsync/readback in frame loop.
    CPU fallback is Rheon 0.5; this is not yet a parity implementation. */
@@ -78,7 +78,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}) {
      f+=d/max(length(d),.012)*w*g.w;
    }return vec3<f32>(f,q);
  }
- fn memoryWeight(b:u32)->f32{let t=clamp((u.v[4].y-.35)/.65,0.,1.);return (.22+.78*profile(b).w)*(1.-.88*t*t);}
+ fn memoryWeight(b:u32)->f32{let t=clamp((u.v[4].y-.35)/.65,0.,1.);return (.22+.78*profile(b).w)*(1.-.96*t*t);}
  fn restVector(i:u32)->vec3<f32>{let h=i*8u;return vec3<f32>(bitcast<f32>(m[h+4u]),bitcast<f32>(m[h+5u]),bitcast<f32>(m[h+6u]))*bitcast<f32>(m[h+7u]);}
  fn rotateAxis(v:vec3<f32>,axis:vec3<f32>,co:f32,si:f32)->vec3<f32>{return v*co+cross(axis,v)*si+axis*dot(axis,v)*(1.-co);}
  fn measureBody(b:u32,drive:bool){
@@ -110,14 +110,14 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}) {
  }
  @compute @workgroup_size(64) fn elastic(@builtin(global_invocation_id) id:vec3<u32>){
    let i=id.x;if(i>=nverts()){return;}let p=src[i];let h=i*8u;let scale=stats[m[h]].center.w;
-   var edge=vec3<f32>(0.);var tet=vec3<f32>(0.);var ne=0.;var nt=0.;
+   var edge=vec3<f32>(0.);var tet=vec3<f32>(0.);var ne=0.;var nt=0.;var inversion=vec3<f32>(0.);var ni=0.;
    for(var j=0u;j<m[h+2u];j++){
      let a=m[h+1u]+j*8u;let kind=m[a];if(kind==2u){continue;}
      let q0=src[m[a+1u]];let q1=src[m[a+2u]];let rest=bitcast<f32>(m[a+5u]);let slot=m[a+6u];
      if(kind==0u){
        let d=q1.xyz-q0.xyz;let l=max(length(d),1e-8);
-       let keep=memoryWeight(m[h]);let den=q0.w+q1.w+(2e-7+u.v[4].y*u.v[4].y*8e-5+pow(u.v[4].y,6.)*.0045)*select(1.-.65*keep,.18+4.*(1.-keep),m[a+7u]==1u)/(dt()*dt());
-       let excess=max(0.,l-rest*scale*(1.38+.38*(1.-memoryWeight(m[h]))));let delta=-(l-rest*scale+excess*1.8)/max(den,1e-8);
+       let keep=memoryWeight(m[h]);let rel=.003*exp(log(10./.003)*u.v[4].y)/(3600.*dt()*dt());let den=(q0.w+q1.w)*(1.+rel*select(1.-.65*keep,.25+5.*(1.-keep),m[a+7u]==1u));
+       let excess=max(0.,l-rest*scale*(1.38+.76*(1.-memoryWeight(m[h]))));let oldLen=length(prev[m[a+2u]].xyz-prev[m[a+1u]].xyz);let delta=-(l-rest*scale+excess*1.8+(.025+.12*u.v[4].x)*(l-oldLen))/max(den,1e-8);
        edge+=select(-1.,1.,slot==1u)*p.w*delta*d/l;ne+=1.;
      }else{
        let q2=src[m[a+3u]];let q3=src[m[a+4u]];
@@ -125,12 +125,12 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}) {
        let g1=cross(y,z)/6.;let g2=cross(z,x)/6.;let g3=cross(x,y)/6.;let g0=-g1-g2-g3;
        let vol=dot(x,cross(y,z))/6.;
        let desiredVolume=rest*scale*scale*scale;
-       let den=q0.w*dot(g0,g0)+q1.w*dot(g1,g1)+q2.w*dot(g2,g2)+q3.w*dot(g3,g3)+(1e-11+(1.-u.v[4].z)*1.4e-10)/(dt()*dt());
+       let grad=q0.w*dot(g0,g0)+q1.w*dot(g1,g1)+q2.w*dot(g2,g2)+q3.w*dot(g3,g3);let den=grad*(1.+(.006+(1.-u.v[4].z)*.14)/(3600.*dt()*dt()));
        var g=g0;if(slot==1u){g=g1;}else if(slot==2u){g=g2;}else if(slot==3u){g=g3;}
-       tet+=p.w*g*(-(vol-desiredVolume)/max(den,1e-12));nt+=1.;
+       if(vol<desiredVolume*.20){inversion+=cap(p.w*g*((desiredVolume*.20-vol)/max(grad,1e-20)),.012);ni+=1.;}else{tet+=cap(p.w*g*((desiredVolume-vol)/max(den,1e-20)),.012);nt+=1.;}
      }
    }
-   let restRad=length(vec3<f32>(bitcast<f32>(m[h+4u]),bitcast<f32>(m[h+5u]),bitcast<f32>(m[h+6u])));let radial=p.xyz-stats[m[h]].center.xyz;let keep=memoryWeight(m[h]);let roundWeight=clamp((scale-1.)*.5,0.,1.)*u.v[24].z*.010*(1.-.97*keep);let rounding=radial*(1.-restRad)*roundWeight;let rest=restVector(i)*scale;let b=stats[m[h]];let fit=b.rot0.xyz*rest.x+b.rot1.xyz*rest.y+b.rot2.xyz*rest.z;let memory=cap((b.center.xyz+fit-p.xyz)*(.22*keep),.012);let displacement=cap(edge/max(ne,1.)*.98+tet/max(nt,1.)*1.15+rounding+memory,.018);
+   let restRad=length(vec3<f32>(bitcast<f32>(m[h+4u]),bitcast<f32>(m[h+5u]),bitcast<f32>(m[h+6u])));let radial=p.xyz-stats[m[h]].center.xyz;let keep=memoryWeight(m[h]);let roundWeight=clamp((scale-1.)*.5,0.,1.)*u.v[24].z*.010*(1.-.97*keep);let rounding=radial*(1.-restRad)*roundWeight;let rest=restVector(i)*scale;let b=stats[m[h]];let fit=b.rot0.xyz*rest.x+b.rot1.xyz*rest.y+b.rot2.xyz*rest.z;let memory=cap((b.center.xyz+fit-p.xyz)*(.19*keep),.012);let displacement=cap(edge/max(ne,1.)*.98+tet/max(nt,1.)*1.15+inversion/max(ni,1.)*.95+rounding+memory,.018);
    dst[i]=vec4<f32>(clamp(p.xyz+displacement,-room(),room()),p.w);
  }
  // Exact closest point and barycentric weights for a nondegenerate triangle.
@@ -302,7 +302,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}) {
    const encoder=device.createCommandEncoder();
    function pass(name,count,swap=false){const p=encoder.beginComputePass();p.setPipeline(pipes[name]);p.setBindGroup(0,groups[read]);p.dispatchWorkgroups(Math.ceil(count/64));p.end();if(swap)read=1-read;}
    if(advance){pass('drive',B);pass('predict',N,true);pass('measure',B);const it=Math.max(2,Math.min(10,o.iterations|0));
-     for(let i=0;i<it;i++){pass('elastic',N,true);pass('measure',B);encoder.clearBuffer(corrections);pass('contacts',N);if(i===it-1||o.strict){pass('edgeContacts',surfaceEdges.length/3);if(o.strict)pass('selfContacts',N);}pass('applyContacts',N,true);}pass('measure',B);pass('findEscape',B);pass('applyEscape',N,true);pass('measure',B);encoder.clearBuffer(corrections);pass('contacts',N);pass('applyContacts',N,true);
+     for(let i=0;i<it;i++){pass('elastic',N,true);pass('measure',B);encoder.clearBuffer(corrections);pass('contacts',N);if(i===it-1||o.strict){pass('edgeContacts',surfaceEdges.length/3);if(o.strict||o.soft>1.9)pass('selfContacts',N);}pass('applyContacts',N,true);}pass('measure',B);pass('findEscape',B);pass('applyEscape',N,true);pass('measure',B);encoder.clearBuffer(corrections);pass('contacts',N);pass('applyContacts',N,true);
    }
    pass('makeNormals',N);const p=encoder.beginRenderPass({colorAttachments:[{view:context.getCurrentTexture().createView(),clearValue:{r:0,g:0,b:0,a:1},loadOp:'clear',storeOp:'store'}],depthStencilAttachment:{view:depth.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'}});
    p.setPipeline(renderPipe);p.setBindGroup(0,renderGroups[read]);p.setIndexBuffer(index,'uint32');p.drawIndexed(indices.length);p.end();
