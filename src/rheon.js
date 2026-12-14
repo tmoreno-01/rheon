@@ -226,7 +226,7 @@ const Rheon = (() => {
     if(d2>reach*reach||a.max[0]+thickness<b.min[0]||b.max[0]+thickness<a.min[0]||a.max[1]+thickness<b.min[1]||b.max[1]+thickness<a.min[1]||a.max[2]+thickness<b.min[2]||b.max[2]+thickness<a.min[2])return 0;
     const len=Math.hypot(dx,dy,dz)||1,nx=dx/len,ny=dy/len,nz=dz/len,va=supportVertices(a,nx,ny,nz),vb=supportVertices(b,-nx,-ny,-nz);let count=0;
     for(const v of va){const k=v*3,local=closestTrianglesForPoint(b,a.pos[k],a.pos[k+1],a.pos[k+2],2);count+=bestVertexTriangle(a,v,b,local,thickness,contacts,null);}
-    for(const v of vb){const k=v*3,local=closestTrianglesForPoint(a,b.pos[k],b.pos[k+1],b.pos[k+2],2);count+=bestVertexTriangle(b,v,a,local,thickness,contacts,null);}
+    if(count===0){for(const v of vb){const k=v*3,local=closestTrianglesForPoint(a,b.pos[k],b.pos[k+1],b.pos[k+2],2);count+=bestVertexTriangle(b,v,a,local,thickness,contacts,null);}}
     if(count===0&&deepFallback){const ea=[],eb=[],sa=new Set(),sb=new Set();for(const v of va)for(const e of a.vertexEdges[v]){const key=e.join(':');if(!sa.has(key)){sa.add(key);ea.push(e)}}for(const v of vb)for(const e of b.vertexEdges[v]){const key=e.join(':');if(!sb.has(key)){sb.add(key);eb.push(e)}}for(const x of ea)for(const y of eb)count+=solveEdgeEdge(a,b,x,y,thickness,contacts);}
     return count;
   }
