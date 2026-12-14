@@ -24,7 +24,8 @@ test('creates a closed, consistently oriented tetrahedral body', () => {
 });
 
 test('rejects an open surface', () => {
-  assert.throws(() => Rheon.createBody(base, faces.slice(0, 9)), /closed and consistently oriented/);
+  const openSurface = [...faces.slice(0, 9), ...faces.slice(0, 3)];
+  assert.throws(() => Rheon.createBody(base, openSurface), /closed and consistently oriented/);
 });
 
 test('rejects non-finite positions', () => {
