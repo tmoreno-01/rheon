@@ -1,0 +1,17 @@
+{
+  "name": "rheon-soft-body",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "Experimental pressure-shell and soft-body simulation core",
+  "exports": {
+    ".": "./src/rheon.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/rheon.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
