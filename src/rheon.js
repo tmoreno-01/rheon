@@ -1,5 +1,5 @@
 /*
- * Rheon 0.9.0 — volumetric XPBD, swept contact orientation and sparse subdivision skins.
+ * Rheon 0.10.0 — volumetric XPBD, swept contact orientation and sparse subdivision skins.
  * CPU is the measured-intent default for Critical Mass's small meshes. A
  * WebGPU path is deferred until simulation and render buffers can stay GPU
  * resident; readback into the current WebGL renderer would add latency.
@@ -135,9 +135,9 @@ const Rheon = (() => {
     b.prev.set(b.pos);b.vel.fill(0);measure(b);b.measured=b.scale;return b;
   }
   // Shape matching uses an iteratively fitted proper rotation, not a world-aligned spring.
-  function retention(b,soft){const t=clamp((soft-.35)/.65,0,1);return (.22+.78*(b.structure||0))*(1-.96*t*t)}
+  function retention(b,soft){const t=clamp((soft-.35)/.65,0,1);return (.22+.78*(b.structure||0))*(1-(.90-.22*(b.structure||0))*t*t)}
   function solveShapeMemory(b,soft){
-    if(!b.inflatable)return;const p=b.pos,r=b.rest,c=b.center,sv=b.surfaceVertices,weight=retention(b,soft),strength=.30*weight;if(strength<.001)return;
+    if(!b.inflatable)return;const p=b.pos,r=b.rest,c=b.center,sv=b.surfaceVertices,weight=retention(b,soft),strength=.28*weight;if(strength<.001)return;
     const A=[0,0,0,0,0,0,0,0,0];for(const v of sv){const k=v*3,x=p[k]-c[0],y=p[k+1]-c[1],z=p[k+2]-c[2];for(let j=0;j<3;j++){const w=r[k+j];A[j*3]+=x*w;A[j*3+1]+=y*w;A[j*3+2]+=z*w}}
     const R=b.fitRotation||(b.fitRotation=[1,0,0,0,1,0,0,0,1]);
     for(let it=0;it<5;it++){let x=0,y=0,z=0,d=0;for(let k=0;k<9;k+=3){x+=R[k+1]*A[k+2]-R[k+2]*A[k+1];y+=R[k+2]*A[k]-R[k]*A[k+2];z+=R[k]*A[k+1]-R[k+1]*A[k];d+=R[k]*A[k]+R[k+1]*A[k+1]+R[k+2]*A[k+2]}const den=Math.abs(d)+1e-10;x/=den;y/=den;z/=den;const l=Math.hypot(x,y,z);if(l<1e-5)break;const angle=Math.min(.65,l),co=Math.cos(angle),si=Math.sin(angle),u=x/l,v=y/l,w=z/l;for(let k=0;k<9;k+=3){const a=R[k],b=R[k+1],c=R[k+2],q=(u*a+v*b+w*c)*(1-co);R[k]=a*co+(v*c-w*b)*si+u*q;R[k+1]=b*co+(w*a-u*c)*si+v*q;R[k+2]=c*co+(u*b-v*a)*si+w*q}}
@@ -150,7 +150,7 @@ const Rheon = (() => {
       p[a]-=wa*dl*nx;p[a+1]-=wa*dl*ny;p[a+2]-=wa*dl*nz;p[d]+=wb*dl*nx;p[d+1]+=wb*dl*ny;p[d+2]+=wb*dl*nz;
     }
   }
-  function limitStrain(b){const p=b.pos,w=b.invMass;for(const e of b.edges){const a=e.a*3,c=e.b*3,dx=p[c]-p[a],dy=p[c+1]-p[a+1],dz=p[c+2]-p[a+2],len=Math.hypot(dx,dy,dz),max=e.rest*b.scale*(1.38+.76*(1-(b._retention||0)));if(len<=max||len<EPS)continue;const den=w[e.a]+w[e.b];if(den<EPS)continue;const q=(len-max)/len/den*.85;for(let k=0;k<3;k++){const d=(p[c+k]-p[a+k])*q;p[a+k]+=d*w[e.a];p[c+k]-=d*w[e.b]}}}
+  function limitStrain(b){const p=b.pos,w=b.invMass;for(const e of b.edges){const a=e.a*3,c=e.b*3,dx=p[c]-p[a],dy=p[c+1]-p[a+1],dz=p[c+2]-p[a+2],len=Math.hypot(dx,dy,dz),max=e.rest*b.scale*(1.33+.50*(1-(b._retention||0)));if(len<=max||len<EPS)continue;const den=w[e.a]+w[e.b];if(den<EPS)continue;const q=(len-max)/len/den*.85;for(let k=0;k<3;k++){const d=(p[c+k]-p[a+k])*q;p[a+k]+=d*w[e.a];p[c+k]-=d*w[e.b]}}}
   function solveTetVolumes(b,dt,compliance){
     const p=b.pos,t=b.tets,w=b.invMass,L=b.tetLambda,relativeAlpha=compliance/(dt*dt);
     for(let i=0,j=0;i<t.length;i+=4,j++){
@@ -160,7 +160,7 @@ const Rheon = (() => {
       const g2x=(cy*az-cz*ay)/6,g2y=(cz*ax-cx*az)/6,g2z=(cx*ay-cy*ax)/6;
       const g3x=(ay*bz-az*by)/6,g3y=(az*bx-ax*bz)/6,g3z=(ax*by-ay*bx)/6;
       const g0x=-g1x-g2x-g3x,g0y=-g1y-g2y-g3y,g0z=-g1z-g2z-g3z;
-      const V=(ax*(by*cz-bz*cy)+ay*(bz*cx-bx*cz)+az*(bx*cy-by*cx))/6,target=b.tetRest[j]*b.scale*b.scale*b.scale,guard=V<target*.20,C=V-(guard?target*.20:target);
+      const V=(ax*(by*cz-bz*cy)+ay*(bz*cx-bx*cz)+az*(bx*cy-by*cx))/6,target=b.tetRest[j]*b.scale*b.scale*b.scale,guard=V<target*.32,C=V-(guard?target*.32:target);
       const grad=w[t[i]]*(g0x*g0x+g0y*g0y+g0z*g0z)+w[t[i+1]]*(g1x*g1x+g1y*g1y+g1z*g1z)+w[t[i+2]]*(g2x*g2x+g2y*g2y+g2z*g2z)+w[t[i+3]]*(g3x*g3x+g3y*g3y+g3z*g3z);const alpha=guard?0:grad*relativeAlpha,den=grad+alpha;
       if(den<1e-20)continue;if(guard)L[j]=0;const raw=-(C+alpha*L[j])/den;const maxMove=Math.max(.0001,b.bound*.12),maxGrad=Math.max(w[t[i]]*Math.hypot(g0x,g0y,g0z),w[t[i+1]]*Math.hypot(g1x,g1y,g1z),w[t[i+2]]*Math.hypot(g2x,g2y,g2z),w[t[i+3]]*Math.hypot(g3x,g3y,g3z),1e-12),dl=clamp(raw,-maxMove/maxGrad,maxMove/maxGrad);if(!guard)L[j]+=dl;
       const w0=w[t[i]],w1=w[t[i+1]],w2=w[t[i+2]],w3=w[t[i+3]];
@@ -348,15 +348,15 @@ const Rheon = (() => {
   function volume(b){let total=0,t=b.tets,p=b.pos;for(let i=0;i<t.length;i+=4)total+=tetVolume(p,t[i]*3,t[i+1]*3,t[i+2]*3,t[i+3]*3);return total}
   function step(bodies,dt,options={}){
     if(!Array.isArray(bodies))throw new TypeError('step expects an array of bodies');if(!Number.isFinite(dt)||dt<=0)throw new RangeError('dt must be positive');stepFrame++;
-    const o={...DEFAULTS,...options};o.iterations=clamp((o.iterations|0)+(o.strict?1:0),2,10);o.soft=clamp(o.soft/2.2,0,1);o.spin=clamp(o.spin,0,1);o.release=clamp(o.release??.2,0,1);o.bulk=clamp((o.bulk-.16)/.315,0,1);o.glob=clamp(o.glob,0,1);o.rounding=clamp(o.rounding,0,1);o.rate=clamp(o.rate,.05,4);o.viscosity=clamp(o.viscosity,0,2);
+    const o={...DEFAULTS,...options};o.iterations=clamp((o.iterations|0)+(o.strict?1:0),2,10);o.soft=clamp(o.soft/2.2,0,1);o.spin=clamp(o.spin,0,1);o.release=clamp(o.release??.2,0,1);o.deflateRate=clamp(o.deflateRate??1,0.3,3);o.bulk=clamp((o.bulk-.16)/.315,0,1);o.glob=clamp(o.glob,0,1);o.rounding=clamp(o.rounding,0,1);o.rate=clamp(o.rate,.05,4);o.viscosity=clamp(o.viscosity,0,2);
     o.wx=Math.max(.01,Math.abs(o.wx));o.wy=Math.max(.01,Math.abs(o.wy));o.wz=Math.max(.01,Math.abs(o.wz));o.friction=clamp(o.friction,0,1);o.restitution=clamp(Math.max(o.restitution||0,(o.rebound||0)*.02),0,.12);
-    let minThickness=.01,maxSpeed=0,growth=0;for(const b of bodies){b._retention=retention(b,o.soft);b._strainDamping=.025+.12*o.viscosity;if(b.inflatable)growth=Math.max(growth,Math.max(0,b.goal-b.scale)/Math.max(.25,b.scale)*dt*4.8*o.rate);minThickness=Math.min(minThickness,b.contactThickness||.003);for(let i=0;i<b.vel.length;i+=3)maxSpeed=Math.max(maxSpeed,Math.hypot(b.vel[i],b.vel[i+1],b.vel[i+2]))}
+    let minThickness=.01,maxSpeed=0,growth=0;for(const b of bodies){b._retention=retention(b,o.soft);b._strainDamping=.045+.18*o.viscosity+.10*o.soft*o.soft;if(b.inflatable)growth=Math.max(growth,Math.max(0,b.goal-b.scale)/Math.max(.25,b.scale)*dt*4.8*o.rate);minThickness=Math.min(minThickness,b.contactThickness||.003);for(let i=0;i<b.vel.length;i+=3)maxSpeed=Math.max(maxSpeed,Math.hypot(b.vel[i],b.vel[i+1],b.vel[i+2]))}
     const substeps=clamp(Math.max(Math.ceil(maxSpeed*dt/Math.max(.003,minThickness*2.5)),Math.ceil(growth/.12)),1,o.strict?5:3),h=dt/substeps;let totalContacts=0;
     for(let sub=0;sub<substeps;sub++){
-      for(const b of bodies){b.prev.set(b.pos);dampSpin(b,h,o.spin);const prior=b.scale;const deltaScale=(b.goal-b.scale)*(1-Math.exp(-h*(b.goal>b.scale?4.8:3.2)*o.rate));b.scale+=b.inflatable?clamp(deltaScale,-prior*.16,prior*.095):deltaScale;if(b.inflatable){const ratio=b.scale/Math.max(.25,prior);for(let i=0;i<b.pos.length;i+=3)for(let k=0;k<3;k++){const delta=(b.pos[i+k]-b.center[k])*(ratio-1);b.pos[i+k]+=delta;b.prev[i+k]+=delta}}const damp=Math.exp(-h*(1.1+o.viscosity*4+(o.drag||0)*3));for(let i=0;i<b.pos.length;i+=3){b.vel[i]=(b.vel[i]+(b.ax||0)*h)*damp;b.vel[i+1]=(b.vel[i+1]+(b.ay||0)*h)*damp;b.vel[i+2]=(b.vel[i+2]+(b.az||0)*h)*damp;b.pos[i]+=b.vel[i]*h;b.pos[i+1]+=b.vel[i+1]*h;b.pos[i+2]+=b.vel[i+2]*h}b.edgeLambda.fill(0);b.tetLambda.fill(0);measure(b)}
+      for(const b of bodies){b.prev.set(b.pos);dampSpin(b,h,o.spin);const prior=b.scale;const deltaScale=(b.goal-b.scale)*(1-Math.exp(-h*(b.goal>b.scale?4.8:4.5*o.deflateRate)*o.rate));b.scale+=b.inflatable?clamp(deltaScale,-prior*.16,prior*.075):deltaScale;if(b.inflatable){const ratio=b.scale/Math.max(.25,prior);for(let i=0;i<b.pos.length;i+=3)for(let k=0;k<3;k++){const delta=(b.pos[i+k]-b.center[k])*(ratio-1);b.pos[i+k]+=delta;b.prev[i+k]+=delta}}const damp=Math.exp(-h*(1.1+o.viscosity*4+(o.drag||0)*3));for(let i=0;i<b.pos.length;i+=3){b.vel[i]=(b.vel[i]+(b.ax||0)*h)*damp;b.vel[i+1]=(b.vel[i+1]+(b.ay||0)*h)*damp;b.vel[i+2]=(b.vel[i+2]+(b.az||0)*h)*damp;b.pos[i]+=b.vel[i]*h;b.pos[i+1]+=b.vel[i+1]*h;b.pos[i+2]+=b.vel[i+2]*h}b.edgeLambda.fill(0);b.tetLambda.fill(0);measure(b)}
       let finalContacts=[];
       for(let iter=0;iter<o.iterations;iter++){
-        for(const b of bodies){solveEdges(b,h,(.003*Math.exp(Math.log(10/.003)*o.soft))/(60*60));if(iter===0)solveRounding(b,(o.rounding*.10+o.glob*.04)*(1-.97*b._retention),o.soft);solveTetVolumes(b,h,(.006+(1-o.bulk)*.14)/(60*60));if(iter===0||iter===o.iterations-1){measure(b);solveShapeMemory(b,o.soft)}limitStrain(b);solveWalls(b,o);measure(b)}
+        for(const b of bodies){solveEdges(b,h,(.003*Math.exp(Math.log(1.65/.003)*o.soft))/(60*60));if(iter===0)solveRounding(b,(o.rounding*.08+o.glob*.025)*(1-.94*(b.structure||0))*(1-.75*b._retention),o.soft);solveTetVolumes(b,h,(.004+(1-o.bulk)*.075)/(60*60));if(iter===0||iter===o.iterations-1){measure(b);solveShapeMemory(b,o.soft)}limitStrain(b);solveWalls(b,o);measure(b)}
         const records=[];
         if(o.collision!==false){for(const b of bodies)b._boundsDirty=true;const sorted=bodies.slice().sort((a,b)=>a.min[0]-b.min[0]);for(let i=0;i<sorted.length;i++)for(let j=i+1;j<sorted.length;j++){if(sorted[j].min[0]>sorted[i].max[0]+.012)break;totalContacts+=solvePairContacts(sorted[i],sorted[j],Math.max(sorted[i].contactThickness,sorted[j].contactThickness)*(.85+.3*o.release),records,iter===o.iterations-1)}if(o.selfCollision!==false&&iter===o.iterations-1)for(const b of bodies){b._selfTick=(b._selfTick||0)+1;if((o.strict||o.soft>.86&&b.charge>.20)&&(o.soft>.82||b._selfTick%6===0)){if(b._boundsDirty||!b.bvh)updateTriangleBounds(b);solveSelfContacts(b,b.contactThickness,records)}}}
         for(const b of bodies){solveWalls(b,o);measure(b)}if(iter===o.iterations-1)finalContacts=records;
@@ -392,7 +392,7 @@ const Rheon = (() => {
   function setAcceleration(body,x,y,z=0){if(!body||![x,y,z].every(Number.isFinite))throw new TypeError('body and finite XYZ acceleration are required');body.ax=x;body.ay=y;body.az=z;return [x,y,z]}
   function collide(a,b){if(!a||!b)throw new TypeError('two Rheon bodies are required');const records=[];measure(a);measure(b);updateTriangleBounds(a);updateTriangleBounds(b);const count=solvePairContacts(a,b,Math.max(a.contactThickness,b.contactThickness),records,true);measure(a);measure(b);return count}
   const DEFAULTS=Object.freeze({iterations:3,soft:.72,spin:.12,bulk:.43,viscosity:.22,rate:1,glob:.28,rounding:.72,wx:.9,wy:.3,wz:.18,strict:false,drag:.04,release:.2,rebound:.35,friction:.52,restitution:.02,collision:true,selfCollision:true});
-  return {version:'0.9.0',backend:'cpu-xpbd',defaults:DEFAULTS,buildSkin,skinPositions,configureInflation,createBody,make:createBody,step,volume,collide,setTargetScale,setTargetVolumeRatio,setCharge,setPlanarAcceleration:(b,x,y)=>setAcceleration(b,x,y,0),setAcceleration,capabilities:Object.freeze({tetrahedralVolume:true,threeDimensionalContact:true,selfCollision:true,friction:true,restitution:true,adaptiveSubsteps:true,gpu:false})};
+  return {version:'0.10.0',backend:'cpu-xpbd',defaults:DEFAULTS,buildSkin,skinPositions,configureInflation,createBody,make:createBody,step,volume,collide,setTargetScale,setTargetVolumeRatio,setCharge,setPlanarAcceleration:(b,x,y)=>setAcceleration(b,x,y,0),setAcceleration,capabilities:Object.freeze({tetrahedralVolume:true,threeDimensionalContact:true,selfCollision:true,friction:true,restitution:true,adaptiveSubsteps:true,gpu:false})};
 })();
 
 
