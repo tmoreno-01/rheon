@@ -81,8 +81,8 @@ const Rheon = (() => {
         if(!edgeMap.has(key)){const A=lo*3,B=hi*3,dx=pos[A]-pos[B],dy=pos[A+1]-pos[B+1],dz=pos[A+2]-pos[B+2];edgeMap.set(key,{a:lo,b:hi,rest:Math.hypot(dx,dy,dz)})}
       }
     }
-    const edges=Array.from(edgeMap.values()),surfaceSet=new Set(),neighbours=Array.from({length:n},()=>new Set()),triangles=[];
-    for(let i=0;i<surface.length;i+=3){const a=surface[i],b=surface[i+1],c=surface[i+2];surfaceSet.add(a);surfaceSet.add(b);surfaceSet.add(c);neighbours[a].add(b);neighbours[a].add(c);neighbours[b].add(a);neighbours[b].add(c);neighbours[c].add(a);neighbours[c].add(b);triangles.push([a,b,c])}
+    const edges=Array.from(edgeMap.values()),surfaceSet=new Set(),neighbours=Array.from({length:n},()=>new Set()),triangles=[],surfaceEdgeMap=new Map();
+    for(let i=0;i<surface.length;i+=3){const a=surface[i],b=surface[i+1],c=surface[i+2];surfaceSet.add(a);surfaceSet.add(b);surfaceSet.add(c);neighbours[a].add(b);neighbours[a].add(c);neighbours[b].add(a);neighbours[b].add(c);neighbours[c].add(a);neighbours[c].add(b);triangles.push([a,b,c]);for(const pair of [[a,b],[b,c],[c,a]]){const lo=Math.min(pair[0],pair[1]),hi=Math.max(pair[0],pair[1]);surfaceEdgeMap.set(lo+':'+hi,[lo,hi]);}}
     const surfaceVertices=Uint32Array.from(surfaceSet),invMass=new Float32Array(n);
     for(let i=0;i<n;i++)invMass[i]=mass[i]>1e-14?clamp(restVolume/mass[i],.05,500):0;
     const center=[0,0,0],rest=new Float32Array(pos.length),restRadius=new Float32Array(n);
@@ -90,7 +90,7 @@ const Rheon = (() => {
     center[0]/=surfaceVertices.length;center[1]/=surfaceVertices.length;center[2]/=surfaceVertices.length;
     let meanRestRadius=0;
     for(let i=0;i<n;i++){const k=i*3;rest[k]=pos[k]-center[0];rest[k+1]=pos[k+1]-center[1];rest[k+2]=pos[k+2]-center[2];restRadius[i]=Math.hypot(rest[k],rest[k+1],rest[k+2]);if(surfaceSet.has(i))meanRestRadius+=restRadius[i]/surfaceVertices.length}
-    const body={pos,vel:new Float32Array(pos.length),prev:new Float32Array(pos.length),rest,restRadius,invMass,edges,tets,surface,surfaceVertices,triangles,neighbours,tetRest,edgeLambda:new Float32Array(edges.length),tetLambda:new Float32Array(tetRest.length),center,min:[0,0,0],max:[0,0,0],bound:0,scale:1,goal:1,charge:0,ax:0,ay:0,az:0,restVolume,meanRestRadius,measured:1,n,vertexCount:n,contactCount:0};
+    const body={pos,vel:new Float32Array(pos.length),prev:new Float32Array(pos.length),rest,restRadius,invMass,edges,tets,surface,surfaceVertices,triangles,surfaceEdges:Array.from(surfaceEdgeMap.values()),neighbours,tetRest,edgeLambda:new Float32Array(edges.length),tetLambda:new Float32Array(tetRest.length),center,min:[0,0,0],max:[0,0,0],bound:0,scale:1,goal:1,charge:0,ax:0,ay:0,az:0,restVolume,meanRestRadius,measured:1,n,vertexCount:n,contactCount:0};
     measure(body);body.contactThickness=Math.max(.0015,body.bound*.045);return body;
   }
 
@@ -198,10 +198,16 @@ const Rheon = (() => {
     return count;
   }
   function applyContactVelocity(contacts,friction,restitution){
-    for(const c of contacts){const A=c.A,B=c.B,ia=c.vertex*3,t=c.tri,wA=A.invMass[c.vertex],wB=[B.invMass[t[0]],B.invMass[t[1]],B.invMass[t[2]]],bar=c.bary,den=wA+bar[0]*bar[0]*wB[0]+bar[1]*bar[1]*wB[1]+bar[2]*bar[2]*wB[2];if(den<EPS)continue;
-      const vbX=B.vel[t[0]*3]*bar[0]+B.vel[t[1]*3]*bar[1]+B.vel[t[2]*3]*bar[2],vbY=B.vel[t[0]*3+1]*bar[0]+B.vel[t[1]*3+1]*bar[1]+B.vel[t[2]*3+1]*bar[2],vbZ=B.vel[t[0]*3+2]*bar[0]+B.vel[t[1]*3+2]*bar[1]+B.vel[t[2]*3+2]*bar[2],rvX=A.vel[ia]-vbX,rvY=A.vel[ia+1]-vbY,rvZ=A.vel[ia+2]-vbZ,vn=rvX*c.nx+rvY*c.ny+rvZ*c.nz;
-      let jn=0;if(vn<0){jn=-(1+restitution)*vn/den;const ix=c.nx*jn,iy=c.ny*jn,iz=c.nz*jn;A.vel[ia]+=ix*wA;A.vel[ia+1]+=iy*wA;A.vel[ia+2]+=iz*wA;for(let q=0;q<3;q++){const k=t[q]*3,w=bar[q]*wB[q];B.vel[k]-=ix*w;B.vel[k+1]-=iy*w;B.vel[k+2]-=iz*w}}
-      const tx=rvX-vn*c.nx,ty=rvY-vn*c.ny,tz=rvZ-vn*c.nz,tl=Math.hypot(tx,ty,tz);if(tl>EPS&&jn>0){const jt=Math.min(tl/den,friction*jn),ix=-tx/tl*jt,iy=-ty/tl*jt,iz=-tz/tl*jt;A.vel[ia]+=ix*wA;A.vel[ia+1]+=iy*wA;A.vel[ia+2]+=iz*wA;for(let q=0;q<3;q++){const k=t[q]*3,w=bar[q]*wB[q];B.vel[k]-=ix*w;B.vel[k+1]-=iy*w;B.vel[k+2]-=iz*w}}
+    for(const c of contacts){
+      let A=c.A,B=c.B,pointsA,pointsB,weightsA,weightsB;
+      if(c.type==='edge'){pointsA=c.ea;pointsB=c.eb;weightsA=[1-c.s,c.s];weightsB=[1-c.t,c.t];}
+      else{pointsA=[c.vertex];pointsB=c.tri;weightsA=[1];weightsB=c.bary;}
+      let den=0,vax=0,vay=0,vaz=0,vbx=0,vby=0,vbz=0;
+      for(let i=0;i<pointsA.length;i++){const id=pointsA[i],w=A.invMass[id]*weightsA[i],k=id*3;den+=A.invMass[id]*weightsA[i]*weightsA[i];vax+=A.vel[k]*weightsA[i];vay+=A.vel[k+1]*weightsA[i];vaz+=A.vel[k+2]*weightsA[i];}
+      for(let i=0;i<pointsB.length;i++){const id=pointsB[i],w=B.invMass[id]*weightsB[i],k=id*3;den+=B.invMass[id]*weightsB[i]*weightsB[i];vbx+=B.vel[k]*weightsB[i];vby+=B.vel[k+1]*weightsB[i];vbz+=B.vel[k+2]*weightsB[i];}
+      if(den<EPS)continue;const rvx=vax-vbx,rvy=vay-vby,rvz=vaz-vbz,vn=rvx*c.nx+rvy*c.ny+rvz*c.nz;let jn=0;
+      if(vn<0){jn=-(1+restitution)*vn/den;const ix=c.nx*jn,iy=c.ny*jn,iz=c.nz*jn;for(let i=0;i<pointsA.length;i++){const id=pointsA[i],k=id*3,w=A.invMass[id]*weightsA[i];A.vel[k]+=ix*w;A.vel[k+1]+=iy*w;A.vel[k+2]+=iz*w;}for(let i=0;i<pointsB.length;i++){const id=pointsB[i],k=id*3,w=B.invMass[id]*weightsB[i];B.vel[k]-=ix*w;B.vel[k+1]-=iy*w;B.vel[k+2]-=iz*w;}}
+      const tx=rvx-vn*c.nx,ty=rvy-vn*c.ny,tz=rvz-vn*c.nz,tl=Math.hypot(tx,ty,tz);if(tl>EPS&&jn>0){const jt=Math.min(tl/den,friction*jn),ix=-tx/tl*jt,iy=-ty/tl*jt,iz=-tz/tl*jt;for(let i=0;i<pointsA.length;i++){const id=pointsA[i],k=id*3,w=A.invMass[id]*weightsA[i];A.vel[k]+=ix*w;A.vel[k+1]+=iy*w;A.vel[k+2]+=iz*w;}for(let i=0;i<pointsB.length;i++){const id=pointsB[i],k=id*3,w=B.invMass[id]*weightsB[i];B.vel[k]-=ix*w;B.vel[k+1]-=iy*w;B.vel[k+2]-=iz*w;}}
     }
   }
   function solveWalls(b,o){
