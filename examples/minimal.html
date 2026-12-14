@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rheon — minimal pressure-shell test</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#f4f4f1;color:#171717;font:14px/1.45 Arial,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:28px 20px}
+h1{font-size:18px;font-weight:600;margin:0 0 5px}p{color:#666;margin:0 0 18px}
+canvas{display:block;width:100%;height:min(62vh,560px);background:#fff;border:1px solid #ddd}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+button{border:1px solid #bbb;background:#fff;padding:9px 13px;border-radius:3px;font:inherit;cursor:pointer}
+button:hover{background:#eee}
+#status{color:#666;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<main>
+  <h1>Rheon 0.1.0 — pressure-shell prototype</h1>
+  <p>Two closed tetrahedral shells. Use the controls to change their target volume; contact is currently an approximate planar response.</p>
+  <canvas id="view" width="1200" height="620"></canvas>
+  <div class="controls">
+    <button id="inflate">Inflate</button>
+    <button id="deflate">Deflate</button>
+    <button id="reset">Reset</button>
+  </div>
+  <div id="status">Starting simulation…</div>
+</main>
+<script type="module">
+import Rheon from '../src/rheon.js';
+
+const base=[
+  .12,.12,.12,
+  -.12,-.12,.12,
+  -.12,.12,-.12,
+  .12,-.12,-.12
+];
+const faces=[0,2,1,0,1,3,0,3,2,1,2,3];
+function makeBody(offset){
+  const p=base.map((v,i)=>v+(i%3===0?offset:0));
+  return Rheon.createBody(p,faces);
+}
+const bodies=[makeBody(-.105),makeBody(.105)];
+const initial=bodies.map(b=>Float32Array.from(b.pos));
+const canvas=document.querySelector('#view'),ctx=canvas.getContext('2d');
+const status=document.querySelector('#status');
+const edges=[[0,2],[2,1],[1,0],[0,1],[1,3],[3,0],[0,3],[3,2],[2,0],[1,2],[2,3],[3,1]];
+const settings={...Rheon.defaults,iterations:6,soft:.7,spin:.2,bulk:.9,viscosity:.6,rate:1.4,glob:.25,wx:.78,wy:.28,drag:.05,release:.2,rebound:.35};
+let last=performance.now(),frames=0,contacts=0;
+function target(ratio){for(const b of bodies)Rheon.setTargetVolumeRatio(b,ratio)}
+document.querySelector('#inflate').onclick=()=>target(1.7);
+document.querySelector('#deflate').onclick=()=>target(.62);
+document.querySelector('#reset').onclick=()=>{bodies.forEach((b,i)=>{b.pos.set(initial[i]);b.vel.fill(0);b.goal=1;b.scale=1;b.charge=0;b.ax=0;b.ay=0})};
+function project(b,i){
+  const x=b.pos[i*3],y=b.pos[i*3+1],z=b.pos[i*3+2];
+  const px=(x+z*.24+.82)/1.64*canvas.width;
+  const py=canvas.height*.5-(y-z*.18)/.58*canvas.height;
+  return [px,py];
+}
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  for(let n=0;n<bodies.length;n++){
+    const b=bodies[n],pts=Array.from({length:b.n},(_,i)=>project(b,i));
+    ctx.lineWidth=2;ctx.strokeStyle=n?'#777':'#171717';
+    for(const [a,c] of edges){ctx.beginPath();ctx.moveTo(...pts[a]);ctx.lineTo(...pts[c]);ctx.stroke()}
+    const c=project(b,0);ctx.fillStyle='#555';ctx.fillRect(c[0]-2,c[1]-2,4,4);
+  }
+}
+function tick(now){
+  const dt=Math.min(.025,Math.max(.001,(now-last)/1000));last=now;
+  contacts=Rheon.step(bodies,dt,settings);
+  draw();frames++;
+  if(frames%20===0)status.textContent='Contact corrections: '+contacts+' · volume ratios: '+bodies.map(b=>(Math.abs(Rheon.volume(b)/b.V0)).toFixed(2)+'×').join(' / ');
+  requestAnimationFrame(tick);
+}
+draw();requestAnimationFrame(tick);
+</script>
+</body>
+</html>
