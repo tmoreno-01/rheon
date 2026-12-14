@@ -257,7 +257,7 @@ const Rheon = (() => {
   function setTargetVolumeRatio(body,ratio){if(!Number.isFinite(Number(ratio))||Number(ratio)<=0)throw new RangeError('volume ratio must be positive');return setTargetScale(body,Math.cbrt(clamp(Number(ratio),.70**3,2.85**3)))}
   function setCharge(body,charge){if(!body||!Number.isFinite(Number(charge)))throw new TypeError('body and finite charge are required');body.charge=clamp(Number(charge),0,1.25);return body.charge}
   function setAcceleration(body,x,y,z=0){if(!body||![x,y,z].every(Number.isFinite))throw new TypeError('body and finite XYZ acceleration are required');body.ax=x;body.ay=y;body.az=z;return [x,y,z]}
-  function collide(a,b){if(!a||!b)throw new TypeError('two Rheon bodies are required');const records=[];return solvePairContacts(a,b,Math.max(a.contactThickness,b.contactThickness),records,true)}
+  function collide(a,b){if(!a||!b)throw new TypeError('two Rheon bodies are required');const records=[],count=solvePairContacts(a,b,Math.max(a.contactThickness,b.contactThickness),records,true);measure(a);measure(b);return count}
   const DEFAULTS=Object.freeze({iterations:4,soft:.72,spin:.12,bulk:.43,viscosity:.22,rate:1,glob:.28,rounding:.72,wx:.9,wy:.3,wz:.18,strict:false,drag:.04,release:.2,rebound:.35,friction:.52,restitution:.02,collision:true,selfCollision:true});
   return {version:'0.3.0',backend:'cpu-xpbd',defaults:DEFAULTS,createBody,make:createBody,step,volume,collide,setTargetScale,setTargetVolumeRatio,setCharge,setPlanarAcceleration:(b,x,y)=>setAcceleration(b,x,y,0),setAcceleration,capabilities:Object.freeze({tetrahedralVolume:true,threeDimensionalContact:true,selfCollision:true,friction:true,restitution:true,adaptiveSubsteps:true,gpu:false})};
 })();
