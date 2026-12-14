@@ -6,15 +6,18 @@ Rheon is a standalone home for the pressure-shell and soft-body physics work bei
 
 ## Status
 
-**Version 0.1.0 — prototype extraction.** This first release packages the CPU pressure-shell prototype currently used by Critical Mass. It gives the code a stable home, a small public API, tests, an example and an explicit development roadmap.
+**Version 0.2.0 — inflation-rounding and jelly-response refinement.** This first release packages the CPU pressure-shell prototype currently used by Critical Mass. It gives the code a stable home, a small public API, tests, an example and an explicit development roadmap.
 
 It is not yet a production-ready general-purpose soft-body engine, and this release does **not** fix the known Critical Mass behaviour by itself.
 
-## What is in 0.1.0
+## What is in 0.2.0
 
 - Closed triangulated surface initialisation and validation.
 - Animated target volume, solved as a positional volume constraint.
 - Compliant edge stretch and shape regularisation.
+- Inflation-driven radial rounding, blending irregular silhouettes towards a fuller, softer profile as they expand.
+- Reduced damping at high softness settings for a more elastic, jelly-like response.
+- Broader, smoother support-contact distribution for more convincing squashing.
 - Approximate body-to-body support contacts.
 - Basic controls for target volume, charge and planar acceleration.
 - Node test suite and a browser wireframe example.
@@ -84,7 +87,7 @@ Then open `http://localhost:8000/examples/minimal.html`.
 
 ## Relationship to the LifeAfterLogic projects
 
-- [Critical Mass v.17](https://github.com/tmoreno-01/thelab/blob/main/critical-mass/versions/v.17/index.html) currently loads the legacy `PressureShell` script and calls its `make()` and `step()` methods. See [the integration notes](docs/critical-mass-integration.md).
+- [Critical Mass v.18](https://github.com/tmoreno-01/thelab/blob/main/critical-mass/versions/v.17/index.html) currently loads the legacy `PressureShell` script and calls its `make()` and `step()` methods. See [the integration notes](docs/critical-mass-integration.md).
 - [Flock v.23](https://github.com/tmoreno-01/thelab/blob/main/flock/versions/v.23/index.html) and [Pressure Field v.21](https://github.com/tmoreno-01/thelab/blob/main/pressure-field/versions/v.21/index.html) use a separate NeDO WebGPU tetrahedral simulation path. That implementation is not bundled into this initial Rheon release.
 - The first Rheon source snapshot comes from [The Lab's pressure-shell module](https://github.com/tmoreno-01/thelab/blob/main/interactive-screens/pressure-shell.js).
 
