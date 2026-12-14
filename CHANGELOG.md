@@ -13,3 +13,12 @@
 - Make high-softness presets retain more elastic motion through softness-aware damping.
 - Broaden contact deformation across the support region to soften body-to-body compression.
 - Add regression tests for high-rounding and rounding-disabled simulation stability.
+
+## 0.3.0 — 2026-12-14
+
+- Replace the surface-shell prototype with tetrahedral XPBD volume and edge constraints.
+- Add pressure-driven volumetric scaling and inflation rounding.
+- Add 3D vertex/triangle contacts, edge-edge and face-centroid fallbacks.
+- Add sampled self-collision, friction, restitution and adaptive substeps.
+- Add 3D bounds and volumetric regression tests.
+- Document the CPU-first decision and GPU integration requirements.
