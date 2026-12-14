@@ -82,8 +82,8 @@ const Rheon = (() => {
         if(!edgeMap.has(key)){const A=lo*3,B=hi*3,dx=pos[A]-pos[B],dy=pos[A+1]-pos[B+1],dz=pos[A+2]-pos[B+2];edgeMap.set(key,{a:lo,b:hi,rest:Math.hypot(dx,dy,dz)})}
       }
     }
-    const edges=Array.from(edgeMap.values()),surfaceSet=new Set(),neighbours=Array.from({length:n},()=>new Set()),triangles=[],surfaceEdgeMap=new Map();
-    for(let i=0;i<surface.length;i+=3){const a=surface[i],b=surface[i+1],c=surface[i+2];surfaceSet.add(a);surfaceSet.add(b);surfaceSet.add(c);neighbours[a].add(b);neighbours[a].add(c);neighbours[b].add(a);neighbours[b].add(c);neighbours[c].add(a);neighbours[c].add(b);triangles.push([a,b,c]);for(const pair of [[a,b],[b,c],[c,a]]){const lo=Math.min(pair[0],pair[1]),hi=Math.max(pair[0],pair[1]);surfaceEdgeMap.set(lo+':'+hi,[lo,hi]);}}
+    const edges=Array.from(edgeMap.values()),surfaceSet=new Set(),neighbours=Array.from({length:n},()=>new Set()),triangles=[],vertexTriangles=Array.from({length:n},()=>[]),surfaceEdgeMap=new Map();
+    for(let i=0;i<surface.length;i+=3){const a=surface[i],b=surface[i+1],c=surface[i+2],tri=[a,b,c];surfaceSet.add(a);surfaceSet.add(b);surfaceSet.add(c);neighbours[a].add(b);neighbours[a].add(c);neighbours[b].add(a);neighbours[b].add(c);neighbours[c].add(a);neighbours[c].add(b);triangles.push(tri);vertexTriangles[a].push(tri);vertexTriangles[b].push(tri);vertexTriangles[c].push(tri);for(const pair of [[a,b],[b,c],[c,a]]){const lo=Math.min(pair[0],pair[1]),hi=Math.max(pair[0],pair[1]);surfaceEdgeMap.set(lo+':'+hi,[lo,hi]);}}
     const surfaceVertices=Uint32Array.from(surfaceSet),invMass=new Float32Array(n);
     for(let i=0;i<n;i++)invMass[i]=mass[i]>1e-14?clamp(restVolume/mass[i],.05,500):0;
     const center=[0,0,0],rest=new Float32Array(pos.length),restRadius=new Float32Array(n);
@@ -91,7 +91,7 @@ const Rheon = (() => {
     center[0]/=surfaceVertices.length;center[1]/=surfaceVertices.length;center[2]/=surfaceVertices.length;
     let meanRestRadius=0;
     for(let i=0;i<n;i++){const k=i*3;rest[k]=pos[k]-center[0];rest[k+1]=pos[k+1]-center[1];rest[k+2]=pos[k+2]-center[2];restRadius[i]=Math.hypot(rest[k],rest[k+1],rest[k+2]);if(surfaceSet.has(i))meanRestRadius+=restRadius[i]/surfaceVertices.length}
-    const body={id:nextBodyId++,pos,vel:new Float32Array(pos.length),prev:new Float32Array(pos.length),rest,restRadius,invMass,edges,tets,surface,surfaceVertices,triangles,surfaceEdges:Array.from(surfaceEdgeMap.values()),neighbours,tetRest,edgeLambda:new Float32Array(edges.length),tetLambda:new Float32Array(tetRest.length),center,min:[0,0,0],max:[0,0,0],bound:0,scale:1,goal:1,charge:0,ax:0,ay:0,az:0,restVolume,meanRestRadius,measured:1,n,vertexCount:n,contactCount:0};
+    const body={id:nextBodyId++,pos,vel:new Float32Array(pos.length),prev:new Float32Array(pos.length),rest,restRadius,invMass,edges,tets,surface,surfaceVertices,triangles,vertexTriangles,surfaceEdges:Array.from(surfaceEdgeMap.values()),neighbours,tetRest,edgeLambda:new Float32Array(edges.length),tetLambda:new Float32Array(tetRest.length),center,min:[0,0,0],max:[0,0,0],bound:0,scale:1,goal:1,charge:0,ax:0,ay:0,az:0,restVolume,meanRestRadius,measured:1,n,vertexCount:n,contactCount:0};
     measure(body);body.contactThickness=Math.max(.0015,body.bound*.045);return body;
   }
 
@@ -156,6 +156,10 @@ const Rheon = (() => {
     q[c.ic]-=c.nx*dl*bar[2]*wb2;q[c.ic+1]-=c.ny*dl*bar[2]*wb2;q[c.ic+2]-=c.nz*dl*bar[2]*wb2;
     if(contacts){c.type='vertex';contacts.push(c)}return 1;
   }
+  function closestTrianglesForPoint(body,x,y,z,count=4,filter=null){
+    const nearest=[];for(const v of body.surfaceVertices){if(filter&&!filter(v))continue;const k=v*3,dx=body.pos[k]-x,dy=body.pos[k+1]-y,dz=body.pos[k+2]-z,d2=dx*dx+dy*dy+dz*dz;let at=nearest.length;while(at>0&&nearest[at-1][0]>d2)at--;nearest.splice(at,0,[d2,v]);if(nearest.length>count)nearest.pop()}
+    const out=[],seen=new Set();for(const item of nearest)for(const tri of body.vertexTriangles[item[1]]){const key=tri.join(':');if(!seen.has(key)){seen.add(key);out.push(tri)}}return out.length?out:body.triangles;
+  }
   function bestVertexTriangle(A,vertex,B,triangles,thickness,contacts,skip){
     let best=null;const pk=vertex*3,px=A.pos[pk],py=A.pos[pk+1],pz=A.pos[pk+2],bounds=B.triBounds;for(let j=0;j<triangles.length;j++){const tri=triangles[j];if(skip&&skip(tri))continue;if(best&&bounds){const k=j*6,dx=Math.max(bounds[k]-px,0,px-bounds[k+3]),dy=Math.max(bounds[k+1]-py,0,py-bounds[k+4]),dz=Math.max(bounds[k+2]-pz,0,pz-bounds[k+5]);if(dx*dx+dy*dy+dz*dz>best.dist*best.dist)continue;}const candidate=contactCandidate(A,vertex,B,tri);if(candidate&&(!best||candidate.dist<best.dist))best=candidate;}
     if(!best)return 0;const k=vertex*3,rx=A.pos[k]-B.center[0],ry=A.pos[k+1]-B.center[1],rz=A.pos[k+2]-B.center[2],inside=best.dx*rx+best.dy*ry+best.dz*rz<0;
@@ -188,7 +192,7 @@ const Rheon = (() => {
   }
   function solveSelfContacts(b,thickness,contacts){
     const sv=b.surfaceVertices,near=b.neighbours;let count=0;
-    for(let i=0;i<sv.length;i++){const v=sv[i],adj=near[v];count+=bestVertexTriangle(b,v,b,b.triangles,thickness,contacts,tri=>tri[0]===v||tri[1]===v||tri[2]===v||adj.has(tri[0])||adj.has(tri[1])||adj.has(tri[2]));}
+    for(let i=0;i<sv.length;i++){const v=sv[i],adj=near[v],k=v*3,local=closestTrianglesForPoint(b,b.pos[k],b.pos[k+1],b.pos[k+2],8,x=>x!==v&&!adj.has(x));count+=bestVertexTriangle(b,v,b,local,thickness,contacts,tri=>tri[0]===v||tri[1]===v||tri[2]===v||adj.has(tri[0])||adj.has(tri[1])||adj.has(tri[2]));}
     return count;
   }
   function solveFaceCentroid(A,faceA,B,thickness,contacts){
@@ -217,8 +221,8 @@ const Rheon = (() => {
     const dx=b.center[0]-a.center[0],dy=b.center[1]-a.center[1],dz=b.center[2]-a.center[2],d2=dx*dx+dy*dy+dz*dz,reach=a.bound+b.bound+thickness;
     if(d2>reach*reach||a.max[0]+thickness<b.min[0]||b.max[0]+thickness<a.min[0]||a.max[1]+thickness<b.min[1]||b.max[1]+thickness<a.min[1]||a.max[2]+thickness<b.min[2]||b.max[2]+thickness<a.min[2])return 0;
     const len=Math.hypot(dx,dy,dz)||1,nx=dx/len,ny=dy/len,nz=dz/len,va=supportVertices(a,nx,ny,nz),vb=supportVertices(b,-nx,-ny,-nz);let count=0;
-    for(const v of va)count+=bestVertexTriangle(a,v,b,b.triangles,thickness,contacts,null);
-    for(const v of vb)count+=bestVertexTriangle(b,v,a,a.triangles,thickness,contacts,null);
+    for(const v of va){const k=v*3,local=closestTrianglesForPoint(b,a.pos[k],a.pos[k+1],a.pos[k+2],4);count+=bestVertexTriangle(a,v,b,local,thickness,contacts,null);}
+    for(const v of vb){const k=v*3,local=closestTrianglesForPoint(a,b.pos[k],b.pos[k+1],b.pos[k+2],4);count+=bestVertexTriangle(b,v,a,local,thickness,contacts,null);}
     if(count===0&&deepFallback){for(const face of a.triangles)count+=solveFaceCentroid(a,face,b,thickness,contacts);for(const face of b.triangles)count+=solveFaceCentroid(b,face,a,thickness,contacts);}
     if(count===0&&deepFallback){for(const ea of a.surfaceEdges)for(const eb of b.surfaceEdges)count+=solveEdgeEdge(a,b,ea,eb,thickness,contacts);}
     return count;
