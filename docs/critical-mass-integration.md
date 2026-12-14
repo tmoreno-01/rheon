@@ -39,7 +39,7 @@ The Rheon repository is the source of truth. The browser runtime copy in TheLab 
 - Unique tetrahedral edges resist stretch and shear.
 - Target linear scale controls target tetrahedral volume cubically.
 - Inflation rounding blends the rest radial profile towards a rounder profile as the body expands.
-- 3D contact combines surface vertex/triangle queries with edge-edge and face-centroid fallbacks.
+- 3D contact combines directional support-point vertex/triangle queries with a support-plane fallback and local edge-edge fallback.
 - Sampled self-collision excludes the vertex's immediate surface neighbourhood.
 - Contact velocity response provides friction and low restitution.
 - Adaptive substeps increase temporal resolution when surface velocity is high.
