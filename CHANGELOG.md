@@ -20,5 +20,7 @@
 - Add pressure-driven volumetric scaling and inflation rounding.
 - Add directional 3D vertex/triangle contacts, support-plane fallback and local edge-edge fallback.
 - Add sampled self-collision, friction, restitution and adaptive substeps.
+- Add angular/tangential damping and a strict-contact mode with an extra constraint iteration and per-frame contact refresh.
+- Add support-plane contact fallback for overlaps missed by the local surface-triangle query.
 - Add 3D bounds and volumetric regression tests.
 - Document the CPU-first decision and GPU integration requirements.
