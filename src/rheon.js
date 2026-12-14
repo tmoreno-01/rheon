@@ -24,6 +24,7 @@ const Rheon = (() => {
     const inv=1/Math.max(1,sv.length);c[0]*=inv;c[1]*=inv;c[2]*=inv;
     let r2=0;for(let i=0;i<sv.length;i++){const k=sv[i]*3,dx=p[k]-c[0],dy=p[k+1]-c[1],dz=p[k+2]-c[2];r2=Math.max(r2,dx*dx+dy*dy+dz*dz)}
     b.bound=Math.sqrt(r2);
+    if(b.triangles){if(!b.triBounds||b.triBounds.length!==b.triangles.length*6)b.triBounds=new Float32Array(b.triangles.length*6);for(let i=0;i<b.triangles.length;i++){const t=b.triangles[i],a=t[0]*3,d=t[1]*3,e=t[2]*3,k=i*6;b.triBounds[k]=Math.min(p[a],p[d],p[e]);b.triBounds[k+1]=Math.min(p[a+1],p[d+1],p[e+1]);b.triBounds[k+2]=Math.min(p[a+2],p[d+2],p[e+2]);b.triBounds[k+3]=Math.max(p[a],p[d],p[e]);b.triBounds[k+4]=Math.max(p[a+1],p[d+1],p[e+1]);b.triBounds[k+5]=Math.max(p[a+2],p[d+2],p[e+2]);}}
   }
   function orientSurface(pos,faces){
     const set=new Set();for(let i=0;i<faces.length;i++)set.add(faces[i]);
@@ -156,7 +157,7 @@ const Rheon = (() => {
     if(contacts){c.type='vertex';contacts.push(c)}return 1;
   }
   function bestVertexTriangle(A,vertex,B,triangles,thickness,contacts,skip){
-    let best=null;for(let j=0;j<triangles.length;j++){const tri=triangles[j];if(skip&&skip(tri))continue;const candidate=contactCandidate(A,vertex,B,tri);if(candidate&&(!best||candidate.dist<best.dist))best=candidate;}
+    let best=null;const pk=vertex*3,px=A.pos[pk],py=A.pos[pk+1],pz=A.pos[pk+2],bounds=B.triBounds;for(let j=0;j<triangles.length;j++){const tri=triangles[j];if(skip&&skip(tri))continue;if(best&&bounds){const k=j*6,dx=Math.max(bounds[k]-px,0,px-bounds[k+3]),dy=Math.max(bounds[k+1]-py,0,py-bounds[k+4]),dz=Math.max(bounds[k+2]-pz,0,pz-bounds[k+5]);if(dx*dx+dy*dy+dz*dz>best.dist*best.dist)continue;}const candidate=contactCandidate(A,vertex,B,tri);if(candidate&&(!best||candidate.dist<best.dist))best=candidate;}
     if(!best)return 0;const k=vertex*3,rx=A.pos[k]-B.center[0],ry=A.pos[k+1]-B.center[1],rz=A.pos[k+2]-B.center[2],inside=best.dx*rx+best.dy*ry+best.dz*rz<0;
     if(A===B&&!inside)return 0;
     if(inside){if(best.dist<1e-6)return 0;return applyVertexTriangle(best,best.dist+thickness,contacts,thickness)}
@@ -193,7 +194,7 @@ const Rheon = (() => {
   function solveFaceCentroid(A,faceA,B,thickness,contacts){
     const p=A.pos,ids=faceA.map(v=>v*3),x=(p[ids[0]]+p[ids[1]]+p[ids[2]])/3,y=(p[ids[0]+1]+p[ids[1]+1]+p[ids[2]+1])/3,z=(p[ids[0]+2]+p[ids[1]+2]+p[ids[2]+2])/3;
     let best=null;
-    for(const tri of B.triangles){const q=B.pos,ia=tri[0]*3,ib=tri[1]*3,ic=tri[2]*3,ax=q[ia],ay=q[ia+1],az=q[ia+2],bx=q[ib],by=q[ib+1],bz=q[ib+2],cx=q[ic],cy=q[ic+1],cz=q[ic+2];
+    for(let ti=0;ti<B.triangles.length;ti++){const tri=B.triangles[ti],bounds=B.triBounds;if(best&&bounds){const k=ti*6,dx=Math.max(bounds[k]-x,0,x-bounds[k+3]),dy=Math.max(bounds[k+1]-y,0,y-bounds[k+4]),dz=Math.max(bounds[k+2]-z,0,z-bounds[k+5]);if(dx*dx+dy*dy+dz*dz>best.dist*best.dist)continue;}const q=B.pos,ia=tri[0]*3,ib=tri[1]*3,ic=tri[2]*3,ax=q[ia],ay=q[ia+1],az=q[ia+2],bx=q[ib],by=q[ib+1],bz=q[ib+2],cx=q[ic],cy=q[ic+1],cz=q[ic+2];
       let nx=(by-ay)*(cz-az)-(bz-az)*(cy-ay),ny=(bz-az)*(cx-ax)-(bx-ax)*(cz-az),nz=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax),nl=Math.hypot(nx,ny,nz);if(nl<EPS)continue;nx/=nl;ny/=nl;nz/=nl;
       const bary=closestPointTriangle(x,y,z,ax,ay,az,bx,by,bz,cx,cy,cz),qx=ax*bary[0]+bx*bary[1]+cx*bary[2],qy=ay*bary[0]+by*bary[1]+cy*bary[2],qz=az*bary[0]+bz*bary[1]+cz*bary[2],dx=x-qx,dy=y-qy,dz=z-qz,dist=Math.hypot(dx,dy,dz);
       if(!best||dist<best.dist)best={tri,bary,nx,ny,nz,dist,dx,dy,dz};
@@ -244,7 +245,7 @@ const Rheon = (() => {
       for(let iter=0;iter<o.iterations;iter++){
         for(const b of bodies){solveEdges(b,h,1e-7+o.soft*2.5e-5);solveTetVolumes(b,h,1e-11+(1-o.bulk)*1.4e-10+o.soft*1.8e-10);solveRounding(b,o.rounding*.72+o.glob*.20,o.soft);solveWalls(b,o);measure(b)}
         const records=[];
-        if(o.collision!==false){const sorted=bodies.slice().sort((a,b)=>a.min[0]-b.min[0]);for(let i=0;i<sorted.length;i++)for(let j=i+1;j<sorted.length;j++){if(sorted[j].min[0]>sorted[i].max[0]+.012)break;totalContacts+=solvePairContacts(sorted[i],sorted[j],Math.max(sorted[i].contactThickness,sorted[j].contactThickness),records,iter===o.iterations-1)}if(o.selfCollision!==false&&iter===o.iterations-1)for(const b of bodies)solveSelfContacts(b,b.contactThickness,records)}
+        if(o.collision!==false&&iter>=o.iterations-2){const sorted=bodies.slice().sort((a,b)=>a.min[0]-b.min[0]);for(let i=0;i<sorted.length;i++)for(let j=i+1;j<sorted.length;j++){if(sorted[j].min[0]>sorted[i].max[0]+.012)break;totalContacts+=solvePairContacts(sorted[i],sorted[j],Math.max(sorted[i].contactThickness,sorted[j].contactThickness),records,iter===o.iterations-1)}if(o.selfCollision!==false&&iter===o.iterations-1)for(const b of bodies)solveSelfContacts(b,b.contactThickness,records)}
         for(const b of bodies){solveWalls(b,o);measure(b)}if(iter===o.iterations-1)finalContacts=records;
       }
       for(const b of bodies){for(let i=0;i<b.pos.length;i++)b.vel[i]=(b.pos[i]-b.prev[i])/h;for(let i=0;i<b.pos.length;i+=3){if((b.pos[i]<=-o.wx+1e-5&&b.vel[i]<0)||(b.pos[i]>=o.wx-1e-5&&b.vel[i]>0))b.vel[i]*=-o.rebound;if((b.pos[i+1]<=-o.wy+1e-5&&b.vel[i+1]<0)||(b.pos[i+1]>=o.wy-1e-5&&b.vel[i+1]>0))b.vel[i+1]*=-o.rebound;if((b.pos[i+2]<=-o.wz+1e-5&&b.vel[i+2]<0)||(b.pos[i+2]>=o.wz-1e-5&&b.vel[i+2]>0))b.vel[i+2]*=-o.rebound}}
