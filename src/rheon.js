@@ -157,8 +157,10 @@ const Rheon = (() => {
   }
   function bestVertexTriangle(A,vertex,B,triangles,thickness,contacts,skip){
     let best=null;for(let j=0;j<triangles.length;j++){const tri=triangles[j];if(skip&&skip(tri))continue;const candidate=contactCandidate(A,vertex,B,tri);if(candidate&&(!best||candidate.dist<best.dist))best=candidate;}
-    if(!best)return 0;const inside=pointInside(B,A.pos[vertex*3],A.pos[vertex*3+1],A.pos[vertex*3+2]);
-    if(inside){if(best.dist<1e-6)return 0;best.nx=best.nx;best.ny=best.ny;best.nz=best.nz;return applyVertexTriangle(best,best.dist+thickness,contacts)}
+    if(!best)return 0;const k=vertex*3,dx=A.pos[k]-B.center[0],dy=A.pos[k+1]-B.center[1],dz=A.pos[k+2]-B.center[2],len=Math.hypot(dx,dy,dz)||1;
+    const self=A===B,inside=self?pointInside(B,A.pos[k]+dx/len*thickness*.65,A.pos[k+1]+dy/len*thickness*.65,A.pos[k+2]+dz/len*thickness*.65):pointInside(B,A.pos[k],A.pos[k+1],A.pos[k+2]);
+    if(self&&!inside)return 0;
+    if(inside){if(best.dist<1e-6)return 0;return applyVertexTriangle(best,best.dist+thickness,contacts)}
     if(best.dist>=thickness)return 0;if(best.dist>EPS){best.nx=best.dx/best.dist;best.ny=best.dy/best.dist;best.nz=best.dz/best.dist}
     return applyVertexTriangle(best,thickness-best.dist,contacts);
   }
