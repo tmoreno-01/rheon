@@ -1,15 +1,16 @@
 {
   "name": "rheon-soft-body",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": false,
   "type": "module",
   "description": "Volumetric tetrahedral XPBD soft-body simulation core",
   "exports": {
-    ".": "./src/rheon.js"
+    ".": "./src/rheon.js",
+    "./webgpu": "./src/rheon-webgpu.js"
   },
   "scripts": {
     "test": "node --test",
-    "check": "node --check src/rheon.js"
+    "check": "node --check src/rheon.js && node --check src/rheon-webgpu.js"
   },
   "engines": {
     "node": ">=20"
