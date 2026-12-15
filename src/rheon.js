@@ -202,12 +202,16 @@ const Rheon = (() => {
     return [u,v,w];
   }
   function rayCandidates(body,x,y,z,dx,dy,dz){const {nodes,order}=body.bvh,out=[],stack=[0];while(stack.length){const n=nodes[stack.pop()],b=n.box;let lo=0,hi=Infinity;for(let j=0;j<3;j++){const p=j===0?x:j===1?y:z,d=j===0?dx:j===1?dy:dz;const a=(b[j]-p)/d,c=(b[j+3]-p)/d;lo=Math.max(lo,Math.min(a,c));hi=Math.min(hi,Math.max(a,c))}if(hi<lo)continue;if(n.count){for(let j=0;j<n.count;j++)out.push(body.triangles[order[n.start+j]])}else stack.push(n.left,n.right)}return out;}
-  function pointInside(body,x,y,z){
-    const p=body.pos,dx=1,dy=.371390676,dz=.217129272;let hits=0;
-    const candidates=body.bvh?rayCandidates(body,x,y,z,dx,dy,dz):body.triangles;for(const tri of candidates){const ia=tri[0]*3,ib=tri[1]*3,ic=tri[2]*3,ax=p[ia],ay=p[ia+1],az=p[ia+2],e1x=p[ib]-ax,e1y=p[ib+1]-ay,e1z=p[ib+2]-az,e2x=p[ic]-ax,e2y=p[ic+1]-ay,e2z=p[ic+2]-az,hx=dy*e2z-dz*e2y,hy=dz*e2x-dx*e2z,hz=dx*e2y-dy*e2x,det=e1x*hx+e1y*hy+e1z*hz;
+  function rayParity(body,x,y,z,dx,dy,dz){
+    const p=body.pos;let hits=0;const candidates=body.bvh?rayCandidates(body,x,y,z,dx,dy,dz):body.triangles;
+    for(const tri of candidates){const ia=tri[0]*3,ib=tri[1]*3,ic=tri[2]*3,ax=p[ia],ay=p[ia+1],az=p[ia+2],e1x=p[ib]-ax,e1y=p[ib+1]-ay,e1z=p[ib+2]-az,e2x=p[ic]-ax,e2y=p[ic+1]-ay,e2z=p[ic+2]-az,hx=dy*e2z-dz*e2y,hy=dz*e2x-dx*e2z,hz=dx*e2y-dy*e2x,det=e1x*hx+e1y*hy+e1z*hz;
       if(Math.abs(det)<1e-10)continue;const inv=1/det,sx=x-ax,sy=y-ay,sz=z-az,u=(sx*hx+sy*hy+sz*hz)*inv;if(u<=1e-7||u>=1-1e-7)continue;
       const qx=sy*e1z-sz*e1y,qy=sz*e1x-sx*e1z,qz=sx*e1y-sy*e1x,v=(dx*qx+dy*qy+dz*qz)*inv;if(v<=1e-7||u+v>=1-1e-7)continue;const t=(e2x*qx+e2y*qy+e2z*qz)*inv;if(t>1e-7)hits++;
     }return (hits&1)===1;
+  }
+  function pointInside(body,x,y,z){
+    const a=rayParity(body,x,y,z,1,.371390676,.217129272),b=rayParity(body,x,y,z,.217129272,1,.413271),c=rayParity(body,x,y,z,.331271,.179317,1);
+    return (Number(a)+Number(b)+Number(c))>=2;
   }
   function contactCandidate(A,vertex,B,tri){
     const p=A.pos,q=B.pos,vi=vertex*3,ia=tri[0]*3,ib=tri[1]*3,ic=tri[2]*3,ax=q[ia],ay=q[ia+1],az=q[ia+2],bx=q[ib],by=q[ib+1],bz=q[ib+2],cx=q[ic],cy=q[ic+1],cz=q[ic+2];
@@ -230,9 +234,9 @@ const Rheon = (() => {
   }
   function bestVertexTriangle(A,vertex,B,triangles,thickness,contacts,skip){
     let best=null;for(let j=0;j<triangles.length;j++){const tri=triangles[j];if(skip&&skip(tri))continue;const candidate=contactCandidate(A,vertex,B,tri);if(candidate&&(!best||candidate.dist<best.dist))best=candidate;}
-    if(!best)return 0;const k=vertex*3,inside=A===B?best.dx*best.nx+best.dy*best.ny+best.dz*best.nz<0:pointInside(B,A.pos[k],A.pos[k+1],A.pos[k+2]);
+    if(!best)return 0;const k=vertex*3;let inside=A===B?best.dx*best.nx+best.dy*best.ny+best.dz*best.nz<0:pointInside(B,A.pos[k],A.pos[k+1],A.pos[k+2]);const signedSide=best.dx*best.nx+best.dy*best.ny+best.dz*best.nz;if(A!==B&&best.dist<thickness*2&&Math.abs(signedSide)>1e-7)inside=signedSide<0;
     if(A===B){if(best.dist>=thickness)return 0;const d=Math.max(EPS,best.dist);const old=A.prev,bar=best.bary,ia=best.ia,ib=best.ib,ic=best.ic,ox=old[k]-(old[ia]*bar[0]+old[ib]*bar[1]+old[ic]*bar[2]),oy=old[k+1]-(old[ia+1]*bar[0]+old[ib+1]*bar[1]+old[ic+1]*bar[2]),oz=old[k+2]-(old[ia+2]*bar[0]+old[ib+2]*bar[1]+old[ic+2]*bar[2]);if(best.dist>EPS){const sign=ox*best.dx+oy*best.dy+oz*best.dz<0?-1:1;best.nx=best.dx/d*sign;best.ny=best.dy/d*sign;best.nz=best.dz/d*sign;}return applyVertexTriangle(best,thickness-best.dist,contacts,thickness)}
-    if(inside){if(best.dist<1e-6)return 0;return applyVertexTriangle(best,best.dist+thickness,contacts,thickness)}
+    if(inside){if(best.dist<1e-6)return 0;best.nx=-best.dx/best.dist;best.ny=-best.dy/best.dist;best.nz=-best.dz/best.dist;return applyVertexTriangle(best,best.dist+thickness,contacts,thickness)}
     if(best.dist>=thickness)return 0;if(best.dist>EPS){best.nx=best.dx/best.dist;best.ny=best.dy/best.dist;best.nz=best.dz/best.dist}
     return applyVertexTriangle(best,thickness-best.dist,contacts,thickness);
   }
@@ -272,7 +276,7 @@ const Rheon = (() => {
       if(!best||dist<best.dist)best={tri,bary,nx,ny,nz,dist,dx,dy,dz};
     }
     if(!best)return 0;const inside=(best.dx*(x-B.center[0])+best.dy*(y-B.center[1])+best.dz*(z-B.center[2]))<0;if(!inside&&best.dist>=thickness)return 0;if(inside&&best.dist<1e-6)return 0;
-    let nx=best.nx,ny=best.ny,nz=best.nz,penetration;if(inside)penetration=best.dist+thickness;else{if(best.dist>EPS){nx=best.dx/best.dist;ny=best.dy/best.dist;nz=best.dz/best.dist}penetration=thickness-best.dist}
+    let nx=best.nx,ny=best.ny,nz=best.nz,penetration;if(inside){nx=-best.dx/Math.max(best.dist,EPS);ny=-best.dy/Math.max(best.dist,EPS);nz=-best.dz/Math.max(best.dist,EPS);penetration=best.dist+thickness}else{if(best.dist>EPS){nx=best.dx/best.dist;ny=best.dy/best.dist;nz=best.dz/best.dist}penetration=thickness-best.dist}
     const barA=[1/3,1/3,1/3],barB=best.bary,wA=faceA.map(v=>A.invMass[v]),wB=best.tri.map(v=>B.invMass[v]),den=wA[0]/9+wA[1]/9+wA[2]/9+barB[0]*barB[0]*wB[0]+barB[1]*barB[1]*wB[1]+barB[2]*barB[2]*wB[2];if(den<EPS)return 0;
     const dl=Math.min(penetration,thickness*.45)/den;for(let i=0;i<3;i++){const k=ids[i],w=wA[i]/3;p[k]+=nx*dl*w;p[k+1]+=ny*dl*w;p[k+2]+=nz*dl*w}
     const q=B.pos;for(let i=0;i<3;i++){const k=best.tri[i]*3,w=barB[i]*wB[i];q[k]-=nx*dl*w;q[k+1]-=ny*dl*w;q[k+2]-=nz*dl*w}
@@ -406,11 +410,15 @@ const Rheon = (() => {
       for(const b of bodies){if(b.inflatable){b._gelAccepted=protectGel(b,b._gelOldScale,o);measure(b)}}
       const resolvedContacts=[];
       if(o.collision!==false){
-        for(const b of bodies)b._boundsDirty=true;
-        const sorted=bodies.slice().sort((a,b)=>a.min[0]-b.min[0]);
-        for(let i=0;i<sorted.length;i++)for(let j=i+1;j<sorted.length;j++){if(sorted[j].min[0]>sorted[i].max[0]+.012)break;totalContacts+=solvePairContacts(sorted[i],sorted[j],Math.max(sorted[i].contactThickness,sorted[j].contactThickness),resolvedContacts,true)}
-        if(o.selfCollision!==false&&(o.strict||o.soft>.68))for(const b of bodies)if(b.charge>.05||b.scale>.62){if(b._boundsDirty||!b.bvh)updateTriangleBounds(b);totalContacts+=solveSelfContacts(b,b.contactThickness*Math.min(.65,b.scale*.65),resolvedContacts)}
-        for(const b of bodies){solveWalls(b,o);measure(b)}
+        // Iterate the final manifold after gel acceptance. A single projection can leave
+        // a few vertices buried in a highly compliant neighbouring shell.
+        for(let contactPass=0;contactPass<8;contactPass++){
+          for(const b of bodies)b._boundsDirty=true;
+          const sorted=bodies.slice().sort((a,b)=>a.min[0]-b.min[0]);
+          for(let i=0;i<sorted.length;i++)for(let j=i+1;j<sorted.length;j++){if(sorted[j].min[0]>sorted[i].max[0]+.012)break;totalContacts+=solvePairContacts(sorted[i],sorted[j],Math.max(sorted[i].contactThickness,sorted[j].contactThickness)*1.35,resolvedContacts,true)}
+          if(o.selfCollision!==false&&(o.strict||o.soft>.68))for(const b of bodies)if(b.charge>.05||b.scale>.62){if(b._boundsDirty||!b.bvh)updateTriangleBounds(b);totalContacts+=solveSelfContacts(b,b.contactThickness*Math.min(.65,b.scale*.65),resolvedContacts)}
+          for(const b of bodies){solveWalls(b,o);measure(b)}
+        }
       }
       for(const b of bodies){for(let i=0;i<b.pos.length;i++)b.vel[i]=(b.pos[i]-b.prev[i])/h;for(let i=0;i<b.pos.length;i+=3){if((b.pos[i]<=-o.wx+1e-5&&b.vel[i]<0)||(b.pos[i]>=o.wx-1e-5&&b.vel[i]>0))b.vel[i]*=-o.rebound;if((b.pos[i+1]<=-o.wy+1e-5&&b.vel[i+1]<0)||(b.pos[i+1]>=o.wy-1e-5&&b.vel[i+1]>0))b.vel[i+1]*=-o.rebound;if((b.pos[i+2]<=-o.wz+1e-5&&b.vel[i+2]<0)||(b.pos[i+2]>=o.wz-1e-5&&b.vel[i+2]>0))b.vel[i+2]*=-o.rebound}}
       applyContactVelocity(resolvedContacts,o.friction,o.restitution);for(const b of bodies){const vmax=Math.max(.18,b.bound*(4-1.4*(b._flop||0)));for(let i=0;i<b.vel.length;i+=3){const s=Math.hypot(b.vel[i],b.vel[i+1],b.vel[i+2]);if(s>vmax){const q=vmax/s;b.vel[i]*=q;b.vel[i+1]*=q;b.vel[i+2]*=q}}}
