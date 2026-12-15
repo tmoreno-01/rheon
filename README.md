@@ -13,9 +13,9 @@ The CPU engine is Rheon 0.15.0. The WebGPU compute/render implementation is Rheo
 ## What changed in 0.4.0
 
 - Final collision resolution now runs after signed-volume acceptance, avoiding the previous ordering where the accepted gel pose could reintroduce overlaps after contact correction.
-- Final bilateral surface and edge-edge contact passes, with near-field self-contact for highly compliant bodies.
+- Final bilateral surface and edge-edge contact passes, with a low-cost support-plane fallback for parallel face overlaps and near-field self-contact for highly compliant bodies.
 - Additional adaptive CPU substeps for highly compliant and fast-moving bodies.
-- Independent travelling flex forces on structured arms and tubes, so crossed forms can bend and wobble at their ends instead of moving as a rigid junction.
+- Independent travelling flex forces on structured arms and tubes, plus reduced extreme-softness shape memory and tetrahedral stiffness, so crossed forms can bend and wobble at their ends instead of moving as a rigid junction.
 - Freeform gel preset uses lower volume retention, lower viscosity and spin damping, and more compliant movement.
 - WebGPU blob rendering now uses a GGX microfacet BRDF, energy-conserving diffuse/specular response, Fresnel, hemispherical ambient light, contact occlusion, and studio softbox reflections.
 - Higher-quality rendering retains optional 4× MSAA and more detailed specular response.
