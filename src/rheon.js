@@ -455,4 +455,5 @@ const Rheon = (() => {
 
 
 
-globalThis.Rheon=Rheon;
+export default Rheon;
+export {Rheon};
