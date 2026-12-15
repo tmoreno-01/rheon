@@ -188,10 +188,16 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}) {
    if(va<=0.&&d4-d3>=0.&&d5-d6>=0.){let w=(d4-d3)/max(d4-d3+d5-d6,1e-12);return vec3<f32>(0.,1.-w,w);}
    let denom=max(va+vb+vc,1e-12);let v=vb/denom;let w=vc/denom;return vec3<f32>(1.-v-w,v,w);
  }
- fn rayHit(p:vec3<f32>,a:vec3<f32>,b:vec3<f32>,c:vec3<f32>)->bool{
-   let d=vec3<f32>(1.,.371390676,.217129272);let e1=b-a;let e2=c-a;let h=cross(d,e2);let det=dot(e1,h);
-   if(abs(det)<1e-10){return false;}let s=p-a;let uu=dot(s,h)/det;if(uu<0.||uu>=1.){return false;}
-   let q=cross(s,e1);let vv=dot(d,q)/det;if(vv<0.||uu+vv>=1.){return false;}return dot(e2,q)/det>1e-7;
+ fn rayHit(p:vec3<f32>,a:vec3<f32>,b:vec3<f32>,c:vec3<f32>,d:vec3<f32>)->bool{
+   let e1=b-a;let e2=c-a;let h=cross(d,e2);let det=dot(e1,h);
+   if(abs(det)<1e-10){return false;}let s=p-a;let uu=dot(s,h)/det;if(uu<=1e-7||uu>=1.-1e-7){return false;}
+   let q=cross(s,e1);let vv=dot(d,q)/det;if(vv<=1e-7||uu+vv>=1.-1e-7){return false;}return dot(e2,q)/det>1e-7;
+ }
+ fn rayParity(p:vec3<f32>,first:u32,count:u32,d:vec3<f32>)->bool{
+   var hits=0u;for(var j=0u;j<count;j++){let t=first+j*3u;if(rayHit(p,src[m[t]].xyz,src[m[t+1u]].xyz,src[m[t+2u]].xyz,d)){hits+=1u;}}return (hits&1u)==1u;
+ }
+ fn pointInside(p:vec3<f32>,first:u32,count:u32)->bool{
+   let a=rayParity(p,first,count,vec3<f32>(1.,.371390676,.217129272));let b=rayParity(p,first,count,vec3<f32>(.217129272,1.,.413271));if(a==b){return a;}let c=rayParity(p,first,count,vec3<f32>(.331271,.179317,1.));var votes=0u;if(a){votes+=1u;}if(b){votes+=1u;}if(c){votes+=1u;}return votes>=2u;
  }
  fn connected(a:u32,b:u32)->bool{if(a==b){return true;}let h=a*8u;for(var k=0u;k<m[h+2u];k++){let q=m[h+1u]+k*8u;if(m[q]==0u&&(m[q+1u]==b||m[q+2u]==b)){return true;}}return false;}
  fn scatter(i:u32,d:vec3<f32>){
@@ -218,9 +224,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}) {
      if(!hit){continue;}
      var inside=false;
      if(insideBox&&(dot(d,normal)<0.||min(bary.x,min(bary.y,bary.z))<.035||u.v[24].y>.5)){
-       var hits=0u;
-       for(var j=0u;j<count;j++){let t=first+j*3u;if(rayHit(p.xyz,src[m[t]].xyz,src[m[t+1u]].xyz,src[m[t+2u]].xyz)){hits+=1u;}}
-       inside=(hits&1u)==1u;
+       inside=pointInside(p.xyz,first,count);let side=dot(d,normal);if(sqrt(best)<margin*2.&&abs(side)>1e-7){inside=side<0.;}
      }
      let dist=sqrt(best);if(!inside&&dist>=margin){continue;}
      let nn=select(normal,d/max(dist,1e-9)*select(1.,-1.,inside),dist>1e-8);
@@ -417,7 +421,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}) {
    const o=options,dt=Math.min(.022,Math.max(.004,o.dt));params.fill(0);
    params.set([N,B,dt,o.time],0);params.set([o.wx,o.wy,o.wz,edgeOffset],4);params.set([o.packing,o.idle,o.pressure,o.lighting||0],8);
    params.set([o.rate,o.movement,o.mode==='press'?2:o.mode==='both'?1:0,Math.min(19,points.length)],12);
-   params.set([o.viscosity,Math.min(1,o.soft/2.2),Math.min(1,Math.max(0,(o.bulk-.16)/.315)),.0018],16);
+   params.set([o.viscosity,Math.min(1,o.soft/2.2),Math.min(1,Math.max(0,(o.bulk-.16)/.315)),.0022],16);
    params.set([o.friction??.6,o.strict?1:0,o.rounding??.55,o.glob??.4],96);params.set([skinHead,skinTerms,o.relaxation??.65,o.neighbour??.45],100);params.set([o.detail??1,o.highQuality?1:0,materialHead,accentHead],104);params.set([o.spin??.5,0,0,0],108);points.slice(0,19).forEach((p,i)=>params.set([p.x*.06,p.z*.06,Math.max(.004,o.reach*.06*(.55+.45*(p.r??1))),Math.max(0,o.strength)*(p.crowd?Math.max(.1,p.crowdGain??1):1)],20+i*4));
    device.queue.writeBuffer(uniform,0,params);
    const encoder=device.createCommandEncoder();
@@ -430,7 +434,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}) {
      pass('findEscape',B);pass('applyEscape',N,true);pass('measure',B);
      // Final bilateral surface + edge contact runs after all shape/volume corrections.
      encoder.clearBuffer(corrections);pass('contacts',N);pass('edgeContacts',surfaceEdges.length/3);pass('supportContacts',B*B);if(o.strict||o.soft>1.05)pass('selfContacts',N);pass('applyContacts',N,true);pass('measure',B);
-     encoder.clearBuffer(corrections);pass('contacts',N);pass('applyContacts',N,true);pass('measure',B);
+     encoder.clearBuffer(corrections);pass('contacts',N);pass('edgeContacts',surfaceEdges.length/3);pass('supportContacts',B*B);if(o.strict||o.soft>1.05)pass('selfContacts',N);pass('applyContacts',N,true);pass('measure',B);
    }
    pass('measure',B);pass('makeNormals',N);const screenView=context.getCurrentTexture().createView();const p=encoder.beginRenderPass({colorAttachments:[{view:msColor?msColor.createView():screenView,...(msColor?{resolveTarget:screenView}:{}),clearValue:{r:0,g:0,b:0,a:1},loadOp:'clear',storeOp:'store'}],depthStencilAttachment:{view:depth.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'}});
    p.setPipeline(samples===4?highPipe:renderPipe);p.setBindGroup(0,renderGroups[read]);p.setIndexBuffer(index,'uint32');p.drawIndexed(indices.length);p.end();
