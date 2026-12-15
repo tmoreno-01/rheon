@@ -136,7 +136,7 @@ const Rheon = (() => {
   }
   // Shape matching uses an iteratively fitted proper rotation, not a world-aligned spring.
   function floppy(soft){const t=clamp((soft-.64)/.36,0,1);return t*t*(3-2*t)}
-  function retention(b,soft){const t=clamp((soft-.35)/.65,0,1);return (.22+.78*(b.structure||0))*(1-(.90-.22*(b.structure||0))*t*t)*(1-.57*floppy(soft))}
+  function retention(b,soft){const t=clamp((soft-.35)/.65,0,1);return (.22+.78*(b.structure||0))*(1-(.90-.22*(b.structure||0))*t*t)*(1-.92*floppy(soft))}
   function solveShapeMemory(b,soft){
     if(!b.inflatable)return;const p=b.pos,r=b.rest,c=b.center,sv=b.surfaceVertices,weight=retention(b,soft),strength=.28*weight;if(strength<.001)return;
     const A=[0,0,0,0,0,0,0,0,0];for(const v of sv){const k=v*3,x=p[k]-c[0],y=p[k+1]-c[1],z=p[k+2]-c[2];for(let j=0;j<3;j++){const w=r[k+j];A[j*3]+=x*w;A[j*3+1]+=y*w;A[j*3+2]+=z*w}}
@@ -162,8 +162,8 @@ const Rheon = (() => {
       const g3x=(ay*bz-az*by)/6,g3y=(az*bx-ax*bz)/6,g3z=(ax*by-ay*bx)/6;
       const g0x=-g1x-g2x-g3x,g0y=-g1y-g2y-g3y,g0z=-g1z-g2z-g3z;
       const V=(ax*(by*cz-bz*cy)+ay*(bz*cx-bx*cz)+az*(bx*cy-by*cx))/6,target=b.tetRest[j]*b.scale*b.scale*b.scale,floor=target*(.32-.04*(b._flop||0)),guard=V<floor,C=V-(guard?floor:target);
-      const grad=w[t[i]]*(g0x*g0x+g0y*g0y+g0z*g0z)+w[t[i+1]]*(g1x*g1x+g1y*g1y+g1z*g1z)+w[t[i+2]]*(g2x*g2x+g2y*g2y+g2z*g2z)+w[t[i+3]]*(g3x*g3x+g3y*g3y+g3z*g3z);const alpha=guard?0:grad*relativeAlpha*(1+5*(b._flop||0)),den=grad+alpha;
-      if(den<1e-20)continue;if(guard)L[j]=0;const raw=-(C+alpha*L[j])/den;const maxMove=Math.max(.0001,b.bound*.12),maxGrad=Math.max(w[t[i]]*Math.hypot(g0x,g0y,g0z),w[t[i+1]]*Math.hypot(g1x,g1y,g1z),w[t[i+2]]*Math.hypot(g2x,g2y,g2z),w[t[i+3]]*Math.hypot(g3x,g3y,g3z),1e-12),dl=clamp(raw,-maxMove/maxGrad,maxMove/maxGrad)*(guard?1:1-.55*(b._flop||0));if(!guard)L[j]+=dl;
+      const grad=w[t[i]]*(g0x*g0x+g0y*g0y+g0z*g0z)+w[t[i+1]]*(g1x*g1x+g1y*g1y+g1z*g1z)+w[t[i+2]]*(g2x*g2x+g2y*g2y+g2z*g2z)+w[t[i+3]]*(g3x*g3x+g3y*g3y+g3z*g3z);const alpha=guard?0:grad*relativeAlpha*(1+12*(b._flop||0)),den=grad+alpha;
+      if(den<1e-20)continue;if(guard)L[j]=0;const raw=-(C+alpha*L[j])/den;const maxMove=Math.max(.0001,b.bound*.12),maxGrad=Math.max(w[t[i]]*Math.hypot(g0x,g0y,g0z),w[t[i+1]]*Math.hypot(g1x,g1y,g1z),w[t[i+2]]*Math.hypot(g2x,g2y,g2z),w[t[i+3]]*Math.hypot(g3x,g3y,g3z),1e-12),dl=clamp(raw,-maxMove/maxGrad,maxMove/maxGrad)*(guard?1:1-.82*(b._flop||0));if(!guard)L[j]+=dl;
       const w0=w[t[i]],w1=w[t[i+1]],w2=w[t[i+2]],w3=w[t[i+3]];
       p[ia]+=w0*dl*g0x;p[ia+1]+=w0*dl*g0y;p[ia+2]+=w0*dl*g0z;
       p[ib]+=w1*dl*g1x;p[ib+1]+=w1*dl*g1y;p[ib+2]+=w1*dl*g1z;
@@ -337,6 +337,8 @@ const Rheon = (() => {
       const ea=candidates(a),eb=candidates(b);
       for(const x of ea)for(const y of eb)if(x.l.every((v,k)=>v<=y.h[k]+thickness&&x.h[k]+thickness>=y.l[k]))count+=solveEdgeEdge(a,b,x.e,y.e,thickness,contacts);
     }
+    // Convex support-plane fallback catches parallel face/face overlaps where no vertex or edge crosses another surface.
+    if(!count&&deepFallback&&(a.structure??0)<.90&&(b.structure??0)<.90)count+=solveSupportPlane(a,b,thickness,contacts);
     if(count){measure(a);measure(b);updateTriangleBounds(a);updateTriangleBounds(b)}return count;
   }
   function applyContactVelocity(contacts,friction,restitution){
