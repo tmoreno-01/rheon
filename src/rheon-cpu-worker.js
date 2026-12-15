@@ -1,4 +1,4 @@
-/* Rheon 0.14 CPU fallback worker. Keeps the render thread free of contact solves. */
+/* Rheon 0.15 CPU worker. Runs the same post-volume final collision solve as the main engine. */
 import Rheon from './rheon.js';
 let bodies=[],generation=0;
 self.onmessage=e=>{const m=e.data;try{
