@@ -1,4 +1,4 @@
-/* Rheon WebGPU 0.12 — experimental GPU-resident tetrahedral Jacobi solver.
+/* Rheon WebGPU 0.13 — experimental GPU-resident tetrahedral Jacobi solver.
    Positions, previous positions, body AABBs, elastic constraints, contact corrections
    and indexed surface rendering stay on the device. No mapAsync/readback in frame loop.
    CPU alternate is Rheon 0.14; this is not yet a parity implementation. */
@@ -128,10 +128,20 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}) {
  @compute @workgroup_size(64) fn measure(@builtin(global_invocation_id) id:vec3<u32>){if(id.x<nbodies()){measureBody(id.x,false);}}
  @compute @workgroup_size(64) fn predict(@builtin(global_invocation_id) id:vec3<u32>){
    let i=id.x;if(i>=nverts()){return;}let p=src[i];let b=m[i*8u];let c=stats[b].center.xyz;let g=gesture(c);
-   let phase=f32(b)*2.39996;let home=profile(b).xyz;let idle=1.-stats[b].low.w;let drift=vec3<f32>(sin(u.v[0].w*.92+phase)*.080,cos(u.v[0].w*.79+phase)*.075,sin(u.v[0].w*.63+phase)*.038)*u.v[3].y+vec3<f32>((home.xy-c.xy)*(.035+.095*idle),(home.z-c.z)*(.22+.68*idle));
+   let phase=f32(b)*2.39996;let time=u.v[0].w;let roomSize=room();let xy=c.xy/max(roomSize.xy,vec2<f32>(.01));
+   // Incompressible-inspired, travelling currents plus independent, aperiodic body steering.
+   // No attraction to spawn positions or depth planes.
+   let tide=vec3<f32>(sin(xy.y*3.3+time*.49)+.55*cos(xy.y*6.1-time*.23),-sin(xy.x*3.1-time*.37)+.48*cos(xy.x*5.7+time*.19),sin(xy.x*2.9+xy.y*1.8+time*.41));
+   let wander=vec3<f32>(sin(time*(.41+.31*fract(sin(phase+2.)*1873.7))+phase)+.53*cos(time*.97-phase*1.7),cos(time*(.34+.39*fract(sin(phase+4.)*927.1))+phase*1.41)+.50*sin(time*1.13+phase),sin(time*.53+phase*2.3));
+   let mobility=.83+.34*fract(sin(phase+1.)*1437.2);
+   let motion=u.v[3].y*mobility;
+   let flowVelocity=(tide*vec3<f32>(.060,.037,.027)+wander*vec3<f32>(.084,.062,.047))*motion;
+   let bounds=stats[b];let pad=max(vec3<f32>(.012),roomSize*.14);
+   let towardCenter=(smoothstep(vec3<f32>(0.),pad,max(vec3<f32>(0.),-roomSize-bounds.low.xyz+pad))-smoothstep(vec3<f32>(0.),pad,max(vec3<f32>(0.),bounds.high.xyz-roomSize+pad)))*vec3<f32>(.32,.27,.19);
+   let drift=flowVelocity*2.0+towardCenter*motion;
    let push=select(vec2<f32>(0.),g.xy*.24,u.v[3].z>.5);
-   let speed=max(.10,length(stats[b].high.xyz-stats[b].low.xyz)*select(2.,1.3,floppy()>.5));let velocity=cap((p.xyz-prev[i].xyz)*exp(-dt()*(2.+u.v[4].x*5.)),dt()*speed);
-   let grown=c+(p.xyz-c)*stats[b].high.w;let offset=grown-c;let osc=u.v[0].w*6.5+phase;let co=cos(osc);let si=sin(osc);let shear=floppy()*clamp(stats[b].low.w,0.,1.)*17.;let wobble=vec3<f32>(co*offset.x+si*offset.y,si*offset.x-co*offset.y*.65,-co*offset.z*.35)*shear;prev[i]=vec4<f32>(grown,p.w);dst[i]=vec4<f32>(clamp(grown+velocity+(drift+vec3<f32>(push,0.)+wobble)*dt()*dt(),-room(),room()),p.w);
+   let speed=max(.22*max(.35,u.v[3].y),length(stats[b].high.xyz-stats[b].low.xyz)*select(2.,1.3,floppy()>.5));let velocity=cap((p.xyz-prev[i].xyz)*exp(-dt()*(1.65+u.v[4].x*5.)),dt()*speed);
+   let grown=c+(p.xyz-c)*stats[b].high.w;let offset=grown-c;let osc=u.v[0].w*6.5+phase;let co=cos(osc);let si=sin(osc);let shear=floppy()*clamp(stats[b].low.w,0.,1.)*17.;let wobble=vec3<f32>(co*offset.x+si*offset.y,si*offset.x-co*offset.y*.65,-co*offset.z*.35)*shear;let turn=cross(vec3<f32>(sin(time*.62+phase),cos(time*.47-phase*1.3),sin(time*.38+phase*2.1)),offset)*motion*.90;prev[i]=vec4<f32>(grown,p.w);dst[i]=vec4<f32>(clamp(grown+velocity+(drift+vec3<f32>(push,0.)+wobble+turn)*dt()*dt(),-room(),room()),p.w);
  }
  @compute @workgroup_size(64) fn elastic(@builtin(global_invocation_id) id:vec3<u32>){
    let i=id.x;if(i>=nverts()){return;}let p=src[i];let h=i*8u;let scale=stats[m[h]].center.w;
@@ -385,7 +395,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}) {
    params.set([N,B,dt,o.time],0);params.set([o.wx,o.wy,o.wz,edgeOffset],4);params.set([o.packing,o.idle,o.pressure,o.lighting||0],8);
    params.set([o.rate,o.movement,o.mode==='press'?2:o.mode==='both'?1:0,Math.min(19,points.length)],12);
    params.set([o.viscosity,Math.min(1,o.soft/2.2),Math.min(1,Math.max(0,(o.bulk-.16)/.315)),.0012],16);
-   params.set([o.friction??.6,o.strict?1:0,o.rounding??.55,o.glob??.4],96);params.set([skinHead,skinTerms,o.relaxation??.65,o.neighbour??.45],100);params.set([o.detail??1,o.highQuality?1:0,materialHead,accentHead],104);points.slice(0,19).forEach((p,i)=>params.set([p.x*.06,p.z*.06,o.reach*.06*(.55+.45*p.r),o.strength],20+i*4));
+   params.set([o.friction??.6,o.strict?1:0,o.rounding??.55,o.glob??.4],96);params.set([skinHead,skinTerms,o.relaxation??.65,o.neighbour??.45],100);params.set([o.detail??1,o.highQuality?1:0,materialHead,accentHead],104);points.slice(0,19).forEach((p,i)=>params.set([p.x*.06,p.z*.06,Math.max(.004,o.reach*.06*(.55+.45*(p.r??1))),Math.max(0,o.strength)*(p.crowd?Math.max(.1,p.crowdGain??1):1)],20+i*4));
    device.queue.writeBuffer(uniform,0,params);
    const encoder=device.createCommandEncoder();
    function pass(name,count,swap=false){const p=encoder.beginComputePass();p.setPipeline(pipes[name]);p.setBindGroup(0,groups[read]);p.dispatchWorkgroups(Math.ceil(count/64));p.end();if(swap)read=1-read;}
