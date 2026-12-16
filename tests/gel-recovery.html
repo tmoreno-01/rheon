@@ -56,6 +56,6 @@ try{
  }
  const metrics=JSON.stringify({minVolume,maxEdge,impacts,startError,worst,finalError});
  if(minVolume<.159||maxEdge>1.851||!impacts||finalError>.12||finalError>=startError)throw Error(metrics);
- status.textContent='PASS: 19 compute pipelines, render, 10 startup pairs and 240 compression/release frames '+metrics;
+ status.textContent='PASS: 24 compute pipelines, render, 10 startup pairs and 240 compression/release frames '+metrics;
 } catch(e) {status.textContent='FAIL: '+e.message;console.error(e);}
 </script>

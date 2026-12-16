@@ -1,4 +1,4 @@
-/* Rheon WebGPU 0.16 — experimental GPU-resident tetrahedral Jacobi solver.
+/* Rheon WebGPU 0.17 — experimental GPU-resident tetrahedral Jacobi solver.
    Positions, previous positions, body AABBs, elastic constraints, contact corrections
    and indexed surface rendering stay on the device. No mapAsync/readback in frame loop.
    Critical Mass uses WebGPU for both physics and display. */
@@ -54,9 +54,9 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
  const make=(data,usage)=>{if(device.limits?.maxBufferSize&&data.byteLength>device.limits.maxBufferSize)throw Error('GPU buffer exceeds device limit');if((usage&U.STORAGE)&&device.limits?.maxStorageBufferBindingSize&&data.byteLength>device.limits.maxStorageBufferBindingSize)throw Error('GPU storage buffer exceeds device limit; reduce mesh quality');const buffer=device.createBuffer({size:Math.max(16,Math.ceil(data.byteLength/4)*4),usage:usage|U.COPY_DST,mappedAtCreation:true});new Uint8Array(buffer.getMappedRange()).set(new Uint8Array(data.buffer,data.byteOffset,data.byteLength));buffer.unmap();return buffer};
  const positionUsage=U.STORAGE|(diagnostics?U.COPY_SRC:0);const positions=[make(pos,positionUsage),make(pos,positionUsage)],previous=make(pos,U.STORAGE);
  const staticData=make(Uint32Array.from(meta),U.STORAGE),stats=make(bodyStats,positionUsage),index=make(Uint32Array.from(indices),U.INDEX);
- const normals=device.createBuffer({size:N*16,usage:U.STORAGE});const corrections=device.createBuffer({size:N*16+B*4,usage:U.STORAGE|U.COPY_DST}),uniform=device.createBuffer({size:48*16,usage:U.UNIFORM|U.COPY_DST});
+ const normals=device.createBuffer({size:N*16,usage:U.STORAGE});const corrections=device.createBuffer({size:N*16+B*(B+5)*4,usage:U.STORAGE|U.COPY_DST}),uniform=device.createBuffer({size:50*16,usage:U.UNIFORM|U.COPY_DST});
  const common=`
- struct Params { v: array<vec4<f32>,48> };
+ struct Params { v: array<vec4<f32>,50> };
  struct Body { center:vec4<f32>, low:vec4<f32>, high:vec4<f32>, rot0:vec4<f32>, rot1:vec4<f32>, rot2:vec4<f32>, escape:vec4<f32>, pressure:vec4<f32>, impact:vec4<f32> };
  @group(0) @binding(0) var<uniform> u:Params;
  @group(0) @binding(1) var<storage,read> src:array<vec4<f32>>;
@@ -80,10 +80,14 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      let t=clamp(dot(p.xy-start,sweep)/max(dot(sweep,sweep),1e-8),0.,1.);
      let d=p.xy-start-t*sweep;let w=exp(-dot(d,d)/max(g.z*g.z,1e-6))*g.w;
      q=max(q,w);
-     f+=(d/max(length(d),.012)+cap(vec3<f32>(sweep/g.z,0.),1.).xy)*w;
+     let velocity=cap(vec3<f32>(sweep/max(.004,dt()*g.z*6.),0.),1.).xy;
+     // A stationary inflation gesture must not keep kicking the piece away.
+     let radialGain=select(.09+.74*length(velocity),1.,u.v[3].z>1.5);
+     f+=(d/max(length(d),.012)*radialGain+velocity)*w;
    }return vec3<f32>(cap(vec3<f32>(f,0.),1.5).xy,q);
  }
  // Continuous blend between local tet stiffness and whole-piece pressure.
+ fn compliance()->f32{return u.v[49].x;}
  fn floppy()->f32{return smoothstep(0.,1.,u.v[4].y);}
  fn memoryWeight(b:u32)->f32{
    let k=1.-u.v[4].y;
@@ -102,20 +106,26 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    for(var i=0u;i<count;i++){let v=first+i;if(m[v*8u+3u]==0u){continue;}let p=src[v].xyz;c+=p;lo=min(lo,p);hi=max(hi,p);n+=1.;}
    c/=max(n,1.);var scale=stats[b].center.w;var charge=stats[b].low.w;var ratio=1.;
    if(drive){
-     let wave=.5+.5*sin(u.v[0].w*.85+f32(b)*2.39996);
+     let isField=u.v[48].x>.5;
      let q=stats[b].rot0.w;
-     let fade=u.v[25].z*(1.8+1.2*u.v[47].y);
-     charge=mix(charge,q,1.-exp(-dt()*u.v[3].x*select(fade,15.,q>charge)));
-     let idleScale=.32+u.v[2].y*(.12+.13*wave);
-     let activeScale=clamp((1.16+.18*u.v[2].z)*u.v[2].x,1.15,2.55);
-     let goal=mix(idleScale,activeScale*stats[b].escape.x,clamp(charge,0.,1.));
+     // A held contact stays on a plateau. Decay only starts outside its release radius.
+     let fade=u.v[25].z*(.96+.58*u.v[47].y);
+     charge=select(select(charge*exp(-dt()*fade),1.,q>.5),q,isField);
+     let idleScale=.32+u.v[2].y*.185;
+     let full=clamp((1.16+.18*u.v[2].z)*u.v[2].x,1.15,2.55);
+     var goal=mix(idleScale,full*stats[b].escape.x,charge);
+     if(q>.5){goal=max(scale,goal);}
+     else if(scale>idleScale){goal=select(idleScale,scale,charge>.91);}
+     if(isField){goal=q;}
      let oldScale=scale;stats[b].rot1.w=oldScale;
      // Throttle growth in a jam. Unloading still works at full speed.
      let restVol=stats[b].pressure.w*scale*scale*scale;
      let fill=stats[b].pressure.z/max(restVol,1e-12);
      let roomToGrow=select(.10+.90*smoothstep(.64,.96,fill),1.,stats[b].pressure.y==0.);
-     let limit=oldScale*min(.076,4.55*dt()*u.v[3].x)*mix(1.,.45,smoothstep(.65,1.45,scale))*roomToGrow*(.25+.75*stats[b].rot2.w);
-     scale+=clamp((goal-scale)*(1.-exp(-dt()*u.v[3].x*select(4.5*u.v[25].z,6.8,goal>scale))),-oldScale*.12,limit);
+     let limit=oldScale*min(.076,3.55*dt()*u.v[3].x)*mix(1.,.45,smoothstep(.65,1.45,scale))*roomToGrow*(.25+.75*stats[b].rot2.w);
+     let approach=select(1.65*u.v[25].z,6.8,goal>scale);
+     let change=(goal-scale)*(1.-exp(-dt()*select(approach,11.,isField)));
+     scale+=clamp(change,-oldScale*min(.12,dt()*select(2.4*u.v[25].z,4.,isField)),limit);
      ratio=scale/max(.25,oldScale);
    }
    if(fit){
@@ -134,35 +144,67 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    }
    stats[b].center=vec4<f32>(c,scale);stats[b].low=vec4<f32>(lo,charge);stats[b].high=vec4<f32>(hi,ratio);
  }
- // Separate passes keep neighbour reads immutable during pressure propagation.
- @compute @workgroup_size(64) fn rawCharge(@builtin(global_invocation_id) id:vec3<u32>){
-   let a=id.x;if(a>=nbodies()){return;}let g=gesture(stats[a].center.xyz);
-   stats[a].escape.w=smoothstep(0.,1.,select(clamp((g.z-.12)/.88,0.,1.),0.,u.v[3].z>1.5));
+ // Pressure Field uses a separate clock and seed. No gesture, contact or
+ // position enters the pressure envelope. Each cycle draws a new duration
+ // fraction, amplitude and release time from the body and cycle number.
+ fn random01(v:u32)->f32{
+   var h=v*747796405u+2891336453u;
+   h=((h>>((h>>28u)+4u))^h)*277803737u;
+   return f32((h>>22u)^h)/4294967296.;
  }
- @compute @workgroup_size(64) fn spreadCharge(@builtin(global_invocation_id) id:vec3<u32>){
-   let a=id.x;if(a>=nbodies()){return;}let radius=length(stats[a].high.xyz-stats[a].low.xyz)*.5;var q=stats[a].escape.w;
-   if(u.v[25].w>.001&&u.v[3].w>.5){
-     for(var b=0u;b<nbodies();b++){
-       if(a==b){continue;}
-       let direct=max(stats[b].escape.w,.91*stats[b].low.w);
-       if(direct<.001){continue;}
-       let gap=max(vec3<f32>(0.),max(stats[a].low.xyz-stats[b].high.xyz,stats[b].low.xyz-stats[a].high.xyz));
-       let other=length(stats[b].high.xyz-stats[b].low.xyz)*.5;
-       let near=1.-smoothstep(0.,max(.02,(radius+other)*.60),length(gap));
-       q=max(q,direct*near*(1.-pow(1.-u.v[25].w,1.65)));
+ fn autonomousScale(a:u32)->f32{
+   let seed=a*7853u+u32(u.v[48].w);
+   let clock=u.v[48].y/(3.6+5.6*random01(seed))+random01(seed+1u);
+   let k=seed+u32(floor(clock))*17u;
+   let t=fract(clock);
+   let start=.04+.24*random01(k+2u);
+   let duration=.14+.17*random01(k+3u);
+   let burst=smoothstep(start,start+duration,t)*(1.-smoothstep(.67,.98,t));
+   let drop=smoothstep(start,start+.065,t)*(1.-smoothstep(start+.17,start+.46,t));
+   let inflate=.72+burst*(.22+.44*random01(k+4u))*u.v[2].z;
+   let puncture=.72*(1.-.79*u.v[48].z*drop);
+   return clamp(select(inflate,puncture,random01(k+5u)<u.v[49].y*.38),.25,1.65);
+ }
+ @compute @workgroup_size(64) fn rawCharge(@builtin(global_invocation_id) id:vec3<u32>){
+   let a=id.x;if(a>=nbodies()){return;}
+   if(u.v[48].x>.5){
+     stats[a].escape.w=select(.72,autonomousScale(a),u.v[48].x>1.5);
+     return;
+   }
+   var hit=0.;
+   if(u.v[3].z<1.5){
+     let h=bh(a);let c=stats[a].center.xy;
+     for(var j=0u;j<u32(u.v[3].w);j++){
+       let g=u.v[5u+j];if(g.w<=0.){continue;}
+       let start=u.v[28u+j].xy;let sweep=g.xy-start;
+       let inv=1./max(dot(sweep,sweep),1e-9);
+       let radius=g.z*select(.84,1.,stats[a].low.w>.86);
+       let delta=c-start-sweep*clamp(dot(c-start,sweep)*inv,0.,1.);
+       if(length(delta)<=radius){hit=1.;break;}
+       // Allow a fingertip to stay on a long arm after the centre moves away.
+       if(length(delta)>radius+length(stats[a].high.xy-stats[a].low.xy)){continue;}
+       for(var k=0u;k<m[h+1u];k++){
+         let v=m[h]+k;if(m[v*8u+3u]==0u){continue;}
+         let d=src[v].xy-start;
+         if(length(d-sweep*clamp(dot(d,sweep)*inv,0.,1.))<radius*.52){hit=1.;break;}
+       }
+       if(hit>.5){break;}
      }
    }
-   // When several hands fill the room at once, share the available
-   // volume instead of growing incompatible targets through one another.
+   stats[a].escape.w=hit;
+ }
+ @compute @workgroup_size(64) fn budgetCharge(@builtin(global_invocation_id) id:vec3<u32>){
+   let a=id.x;if(a>=nbodies()){return;}
+   stats[a].rot0.w=stats[a].escape.w;
+   if(u.v[48].x>.5){stats[a].escape.x=1.;return;}
    let full=clamp((1.16+.18*u.v[2].z)*u.v[2].x,1.15,2.55);
    var demand=0.;
    for(var j=0u;j<nbodies();j++){
-     let s=mix(.32+.19*u.v[2].y,full,stats[j].low.w);
+     let s=mix(.32+.185*u.v[2].y,full,max(stats[j].low.w,stats[j].escape.w));
      demand+=stats[j].pressure.w*s*s*s;
    }
    let capacity=8.*room().x*room().y*room().z*(.52+.12*floppy());
    stats[a].escape.x=pow(min(1.,capacity/max(1e-10,demand)),1./3.);
-   stats[a].rot0.w=q;
  }
  @compute @workgroup_size(64) fn drive(@builtin(global_invocation_id) id:vec3<u32>){if(id.x<nbodies()){measureBody(id.x,true,false);}}
  @compute @workgroup_size(64) fn measure(@builtin(global_invocation_id) id:vec3<u32>){if(id.x<nbodies()){measureBody(id.x,false,true);}}
@@ -180,9 +222,13 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let bounds=stats[b];let pad=max(vec3<f32>(.012),roomSize*.14);
    let towardCenter=(smoothstep(vec3<f32>(0.),pad,max(vec3<f32>(0.),-roomSize-bounds.low.xyz+pad))-smoothstep(vec3<f32>(0.),pad,max(vec3<f32>(0.),bounds.high.xyz-roomSize+pad)))*vec3<f32>(.32,.27,.19);
    let drift=flowVelocity*2.0+towardCenter*motion;
-   let push=select(vec2<f32>(0.),g.xy*.52,u.v[3].z>.5);
+   var push=vec2<f32>(0.);
+   if(u.v[3].z>.5&&u.v[3].w>.5){
+     let local=gesture(p.xyz);
+     push=mix(g.xy,local.xy,.16+.41*compliance())*select(.68,1.7,u.v[48].x>.5);
+   }
    let grown=c+(p.xyz-c)*stats[b].high.w;let offset=grown-c;
-   let speed=max(.22*max(.35,u.v[3].y),length(stats[b].high.xyz-stats[b].low.xyz)*select(2.,1.3,floppy()>.5));let rawVelocity=(p.xyz-prev[i].xyz)*u.v[47].z*exp(-dt()*(1.1+u.v[4].x*4.+3.*u.v[47].x));let radial=offset*dot(rawVelocity,offset)/max(dot(offset,offset),1e-8);let tangential=rawVelocity-radial;let velocity=cap(radial+tangential*exp(-dt()*clamp(u.v[27].x,0.,1.)*3.4),dt()*speed);
+   let speed=max(.22*max(.35,u.v[3].y),length(stats[b].high.xyz-stats[b].low.xyz)*select(2.,1.3,floppy()>.5));let rawVelocity=(p.xyz-prev[i].xyz)*u.v[47].z*exp(-dt()*(1.1-.54*compliance()+u.v[4].x*4.+3.*u.v[47].x));let radial=offset*dot(rawVelocity,offset)/max(dot(offset,offset),1e-8);let tangential=rawVelocity-radial;let velocity=cap(radial+tangential*exp(-dt()*clamp(u.v[27].x,0.,1.)*3.4),dt()*speed);
    // Rotation follows the current. Only loads and contacts drive deformation.
    let turn=cross(vec3<f32>(sin(time*.62+phase),cos(time*.47-phase*1.3),sin(time*.38+phase*2.1)),offset)*motion*.90;
    prev[i]=vec4<f32>(grown,p.w);dst[i]=vec4<f32>(clamp(grown+velocity+(drift+vec3<f32>(push,0.)+turn)*dt()*dt(),-room(),room()),p.w);
@@ -203,8 +249,8 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      let q0=src[m[a+1u]];let q1=src[m[a+2u]];let rest=bitcast<f32>(m[a+5u]);let slot=m[a+6u];
      if(kind==0u){
        let d=q1.xyz-q0.xyz;let l=max(length(d),1e-8);
-       let keep=memoryWeight(m[h]);let rel=.003*exp(log(2.35/.003)*u.v[4].y)/(3600.*dt()*dt());let edgeType=m[a+7u];let relax=select(select(1.6,3.1,edgeType==2u),4.2,edgeType==1u);let den=(q0.w+q1.w)*(1.+rel*select(1.-.65*keep,.25+5.*(1.-keep),edgeType==1u)*(1.+flop*relax));
-       let excess=max(0.,l-rest*scale*(1.33+.30*(1.-memoryWeight(m[h]))+.10*flop));let oldLen=length(prev[m[a+2u]].xyz-prev[m[a+1u]].xyz);let compression=select(1.,1.-flop*select(select(.40,.58,edgeType==2u),.64,edgeType==1u),l<rest*scale);let delta=-((l-rest*scale)*compression+excess*1.8+(.045+.18*u.v[4].x+.045*u.v[4].y*u.v[4].y)*(l-oldLen))/max(den,1e-8);
+       let keep=memoryWeight(m[h]);let rel=(1.+1.8*compliance())*.003*exp(log(2.35/.003)*u.v[4].y)/(3600.*dt()*dt());let edgeType=m[a+7u];let relax=select(select(1.6,3.1,edgeType==2u),4.2,edgeType==1u);let den=(q0.w+q1.w)*(1.+rel*select(1.-.65*keep,.25+5.*(1.-keep),edgeType==1u)*(1.+flop*relax));
+       let excess=max(0.,l-rest*scale*(1.33+.30*(1.-memoryWeight(m[h]))+.10*flop-.34*compliance()));let oldLen=length(prev[m[a+2u]].xyz-prev[m[a+1u]].xyz);let compression=select(1.,1.-flop*select(select(.40,.58,edgeType==2u),.64,edgeType==1u),l<rest*scale);let delta=-((l-rest*scale)*compression+excess*(1.8+16.*compliance())+(.045+.18*u.v[4].x+.045*u.v[4].y*u.v[4].y)*(l-oldLen))/max(den,1e-8);
        edge+=select(-1.,1.,slot==1u)*p.w*delta*d/l;ne+=1.;if(edgeType==0u){patchLoad+=contactLoad(select(m[a+2u],m[a+1u],slot==1u));curvature+=select(d,-d,slot==1u);nc+=1.;avgEdge+=l;}
      }else{
        let q2=src[m[a+3u]];let q3=src[m[a+4u]];
@@ -214,7 +260,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
        let desiredVolume=rest*scale*scale*scale;
        let grad=q0.w*dot(g0,g0)+q1.w*dot(g1,g1)+q2.w*dot(g2,g2)+q3.w*dot(g3,g3);let den=grad*(1.+(.004+(1.-u.v[4].z)*.075)*(1.+12.*flop)/(3600.*dt()*dt()));
        var g=g0;if(slot==1u){g=g1;}else if(slot==2u){g=g2;}else if(slot==3u){g=g3;}
-       let floorVolume=desiredVolume*(.32-.04*flop);if(vol<floorVolume){inversion+=cap(p.w*g*((floorVolume-vol)/max(grad,1e-20)),.012);ni+=1.;}else{tet+=cap(p.w*g*((desiredVolume-vol)/max(den,1e-20)),.012)*(1.-.82*flop);nt+=1.;}
+       let floorVolume=desiredVolume*(.32-.04*flop);if(vol<floorVolume){inversion+=cap(p.w*g*((floorVolume-vol)/max(grad,1e-20)),.012);ni+=1.;}else{tet+=cap(p.w*g*((desiredVolume-vol)/max(den,1e-20)),.012)*(1.-.82*flop-.095*compliance());nt+=1.;}
      }
    }
    let restRad=length(vec3<f32>(bitcast<f32>(m[h+4u]),bitcast<f32>(m[h+5u]),bitcast<f32>(m[h+6u])));let radial=p.xyz-stats[m[h]].center.xyz;let keep=memoryWeight(m[h]);let roundWeight=clamp((scale-1.)*.5,0.,1.)*u.v[24].z*.008*(1.-.8*flop)*(1.-.94*profile(m[h]).w)*(1.-.75*keep);let rounding=radial*(1.-restRad)*roundWeight;let rest=restVector(i)*scale;let b=stats[m[h]];let fit=b.rot0.xyz*rest.x+b.rot1.xyz*rest.y+b.rot2.xyz*rest.z;// Restoring spring in the co-rotating frame. Low shear stiffness at small
@@ -223,7 +269,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let extent=max(.0002,bitcast<f32>(m[h+7u])*scale);
    let strain=length(residual)/extent;
    let stiffen=smoothstep(.26,.85,strain);
-   let spring=(106.+490.*stiffen)*dt()*dt()/max(2.,u.v[27].w);
+   let spring=(106.-72.*compliance()+490.*stiffen)*dt()*dt()/max(2.,u.v[27].w);
    let memory=cap(residual*max(.20*keep,flop*min(.16,spring)),extent*.055);
    var pressure=vec3<f32>(0.);var spreadLoad=vec3<f32>(0.);
    if(flop>.001&&m[h+3u]!=0u){
@@ -233,7 +279,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      // A compressed patch resists reinflation into the neighbour. The
      // remaining volume error drives the unblocked surface on the next solve.
      pressure-=normal*min(0.,dot(pressure,normal))*.92;
-     spreadLoad=cap(patchLoad/max(1.,nc)*(.52*flop),extent*.022);
+     spreadLoad=cap(patchLoad/max(1.,nc)*((.52+.70*u.v[25].w)*flop),extent*.036);
    }
    let bend=select(vec3<f32>(0.),curvature/max(nc,1.)*.006*flop,length(curvature)>avgEdge*.19);let localCap=clamp(length(b.high.xyz-b.low.xyz)*.065,.0003,.012);let displacement=cap(edge/max(ne,1.)*.98+tet/max(nt,1.)*1.15+inversion/max(ni,1.)*1.30+rounding+memory+pressure+spreadLoad+bend,localCap);
    dst[i]=vec4<f32>(clamp(p.xyz+displacement,-room(),room()),p.w);
@@ -280,11 +326,25 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let k=i*4u;let v=vec3<i32>(round(cap(d,.025)*1000000.));
    atomicAdd(&corr[k],v.x);atomicAdd(&corr[k+1u],v.y);atomicAdd(&corr[k+2u],v.z);atomicAdd(&corr[k+3u],1);
  }
+ // Compact the possible body pairs once per projection pass. Dense scenes
+ // then scan the local list per edge/vertex instead of the entire field.
+ fn list(b:u32)->u32{return 4u*nverts()+nbodies()*4u+b*(nbodies()+1u);}
+ fn candidate(b:u32,k:u32)->u32{return u32(atomicLoad(&corr[list(b)+k]));}
+ @compute @workgroup_size(64) fn neighbours(@builtin(global_invocation_id) id:vec3<u32>){
+   let b=id.x;if(b>=nbodies()){return;}
+   let pad=vec3<f32>(u.v[4].w*3.);
+   var count=0u;
+   for(var j=0u;j<nbodies();j++){
+     if(j==b||any(stats[j].low.xyz>stats[b].high.xyz+pad)||any(stats[j].high.xyz<stats[b].low.xyz-pad)){continue;}
+     count++;atomicStore(&corr[list(b)+count],i32(j));
+   }
+   atomicStore(&corr[list(b)],i32(count));
+ }
  @compute @workgroup_size(64) fn contacts(@builtin(global_invocation_id) id:vec3<u32>){
    let i=id.x;if(i>=nverts()||m[i*8u+3u]==0u){return;}
    let owner=m[i*8u];let p=src[i];let margin=max(.00035,u.v[4].w);
-   for(var b=0u;b<nbodies();b++){
-     if(b==owner){continue;}
+   for(var idx=1u;idx<=candidate(owner,0u);idx++){
+     let b=candidate(owner,idx);
      let lo=stats[b].low.xyz;let hi=stats[b].high.xyz;
      if(any(p.xyz<lo-vec3<f32>(margin))||any(p.xyz>hi+vec3<f32>(margin))){continue;}
      let head=bh(b);let first=m[head+2u];let count=m[head+3u];
@@ -323,20 +383,25 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
  @compute @workgroup_size(64) fn edgeContacts(@builtin(global_invocation_id) id:vec3<u32>){
    let offset=u32(u.v[1].w);let count=m[offset];if(id.x>=count){return;}
    let h=offset+1u+id.x*3u;let ai=m[h];let aj=m[h+1u];let owner=m[h+2u];let a=src[ai];let b=src[aj];let lo=min(a.xyz,b.xyz);let hi=max(a.xyz,b.xyz);let margin=u.v[4].w;
-   for(var body=owner;body<nbodies();body++){
-     if(body==owner&&u.v[24].y<.5){continue;}if(u.v[24].y<.5&&stats[owner].center.w<.60&&stats[body].center.w<.60){continue;}
-     if(any(lo>stats[body].high.xyz+vec3<f32>(margin))||any(hi<stats[body].low.xyz-vec3<f32>(margin))){continue;}
+   let pad=vec3<f32>(margin*3.);
+   for(var idx=0u;idx<=candidate(owner,0u);idx++){
+     let body=select(candidate(owner,idx),owner,idx==0u);
+     if(body<owner||(body==owner&&u.v[24].y<.5)){continue;}
+     if(any(lo>stats[body].high.xyz+pad)||any(hi<stats[body].low.xyz-pad)){continue;}
      let eh=nverts()*8u+nbodies()*8u+body*2u;let start=m[eh];let len=m[eh+1u];
      for(var j=0u;j<len;j++){
        let k=start+j*2u;let ci=m[k];let cj=m[k+1u];
        if(body==owner&&(ci<ai||(ci==ai&&cj<=aj))){continue;}
-       let c=src[ci];let d=src[cj];if(any(lo>max(c.xyz,d.xyz)+vec3<f32>(margin))||any(hi<min(c.xyz,d.xyz)-vec3<f32>(margin))){continue;}
-       if(body==owner&&(connected(ai,ci)||connected(ai,cj)||connected(aj,ci)||connected(aj,cj))){continue;}let st=segmentPair(a.xyz,b.xyz,c.xyz,d.xyz);let diff=mix(a.xyz,b.xyz,st.x)-mix(c.xyz,d.xyz,st.y);let dist=length(diff);if(dist>=margin){continue;}
-       let old=mix(prev[ai].xyz,prev[aj].xyz,st.x)-mix(prev[ci].xyz,prev[cj].xyz,st.y);
+       let c=src[ci];let d=src[cj];if(any(lo>max(c.xyz,d.xyz)+pad)||any(hi<min(c.xyz,d.xyz)-pad)){continue;}
+       if(body==owner&&(connected(ai,ci)||connected(ai,cj)||connected(aj,ci)||connected(aj,cj))){continue;}let st=segmentPair(a.xyz,b.xyz,c.xyz,d.xyz);let diff=mix(a.xyz,b.xyz,st.x)-mix(c.xyz,d.xyz,st.y);let dist=length(diff);if(dist>=margin*3.){continue;}
+       // The growth-adjusted velocity buffer is already on the far side
+       // after rapid expansion. Test against the last accepted cage.
+       let old=mix(normals[ai].xyz,normals[aj].xyz,st.x)-mix(normals[ci].xyz,normals[cj].xyz,st.y);
+       if(dist>=margin&&(dot(old,diff)>=0.||min(min(st.x,st.y),min(1.-st.x,1.-st.y))<.002)){continue;}
        var nn=diff/max(dist,1e-9);if(dist<1e-8){let raw=cross(b.xyz-a.xyz,d.xyz-c.xyz);nn=raw/max(length(raw),1e-9);if(dot(nn,old)<0.){nn=-nn;}}
        if(dot(nn,nn)<.25){continue;}
        let w=vec4<f32>(1.-st.x,st.x,1.-st.y,st.y);let mass=vec4<f32>(a.w,b.w,c.w,d.w);
-       if(body!=owner){let closing=max(0.,dot(old-diff,nn));recordHit(owner,nn,closing);recordHit(body,nn,closing);}let crossed=dot(nn,old)<0.&&length(old)>margin*.2;if(crossed){nn=-nn;}let den=dot(w*w,mass);let delta=nn*select(margin-dist,margin+dist,crossed)/max(den,1e-8)*.92;
+       if(body!=owner){let closing=max(0.,dot(old-diff,nn));recordHit(owner,nn,closing);recordHit(body,nn,closing);}let crossed=dot(nn,old)<0.;if(crossed){nn=-nn;}let den=dot(w*w,mass);let delta=nn*select(margin-dist,margin+dist,crossed)/max(den,1e-8)*.92;
        scatter(ai,delta*w.x*mass.x);scatter(aj,delta*w.y*mass.y);scatter(ci,-delta*w.z*mass.z);scatter(cj,-delta*w.w*mass.w);
      }
    }
@@ -376,6 +441,43 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    if(dot(old,nn)<0.){nn=-nn;}
    let weights=vec3<f32>(src[tri.x].w,src[tri.y].w,src[tri.z].w);let den=p.w+dot(bary*bary,weights);let d=nn*(margin-dist)/max(den,1e-8)*.8;
    scatter(i,d*p.w);scatter(tri.x,-d*bary.x*weights.x);scatter(tri.y,-d*bary.y*weights.y);scatter(tri.z,-d*bary.z*weights.z);
+ }
+ fn veto(b:u32,other:u32){
+   atomicMax(&corr[nverts()*4u+b],i32(other+1u));
+ }
+ @compute @workgroup_size(64) fn guardEdges(@builtin(global_invocation_id) id:vec3<u32>){
+   let offset=u32(u.v[1].w);if(id.x>=m[offset]){return;}
+   let h=offset+1u+id.x*3u;let ai=m[h];let aj=m[h+1u];let owner=m[h+2u];
+   let p=src[ai].xyz;let q=src[aj].xyz;let lo=min(p,q);let hi=max(p,q);
+   for(var idx=1u;idx<=candidate(owner,0u);idx++){
+     let b=candidate(owner,idx);
+     if(any(lo>stats[b].high.xyz)||any(hi<stats[b].low.xyz)){continue;}
+     let head=bh(b);let start=m[head+2u];
+     for(var j=0u;j<m[head+3u];j++){
+       let k=start+j*3u;let a=src[m[k]].xyz;let c=src[m[k+1u]].xyz;let d=src[m[k+2u]].xyz;
+       if(any(lo>max(a,max(c,d)))||any(hi<min(a,min(c,d)))){continue;}
+       let n=cross(c-a,d-a);
+       if(dot(p-a,n)*dot(q-a,n)>0.){continue;}
+       let e=q-p;let x=dot(e,cross(a-p,c-p));let y=dot(e,cross(c-p,d-p));let z=dot(e,cross(d-p,a-p));
+       if((min(x,min(y,z))>=0.||max(x,max(y,z))<=0.)&&abs(x+y+z)>1e-13){
+         veto(owner,b);veto(b,owner);break;
+       }
+     }
+   }
+ }
+ @compute @workgroup_size(64) fn restorePose(@builtin(global_invocation_id) id:vec3<u32>){
+   let i=id.x;if(i>=nverts()){return;}let b=m[i*8u];
+   let flag=atomicLoad(&corr[nverts()*4u+b]);dst[i]=src[i];
+   if(flag==0){return;}
+   let axis=stats[b].center.xyz-stats[u32(flag-1)].center.xyz;
+   dst[i]=normals[i];
+   prev[i]=vec4<f32>(normals[i].xyz-cap(axis,dt()*.12),normals[i].w);
+ }
+ @compute @workgroup_size(64) fn restoreScale(@builtin(global_invocation_id) id:vec3<u32>){
+   let b=id.x;if(b>=nbodies()){return;}
+   if(atomicLoad(&corr[nverts()*4u+b])!=0){
+     stats[b].center.w=stats[b].rot1.w;stats[b].rot2.w=0.;
+   }
  }
  @compute @workgroup_size(64) fn makeNormals(@builtin(global_invocation_id) id:vec3<u32>){let i=id.x;if(i>=nverts()){return;}let h=i*8u;if(m[h+3u]==0u){normals[i]=vec4<f32>(0.);return;}var n=vec3<f32>(0.);for(var j=0u;j<m[h+2u];j++){let a=m[h+1u]+j*8u;if(m[a]==2u){let q=src[m[a+1u]].xyz;let r=src[m[a+2u]].xyz;let t=src[m[a+3u]].xyz;n+=cross(r-q,t-q);}}let nn=n/max(length(n),1e-8);var occ=0.;if(m[h+3u]!=0u){let p=src[i].xyz;let owner=m[h];for(var b=0u;b<nbodies();b++){if(b==owner){continue;}let center=stats[b].center.xyz;let radii=max((stats[b].high.xyz-stats[b].low.xyz)*.5,vec3<f32>(.002));let d=center-p;let dist=max(length(d),.001);let facing=max(0.,dot(nn,d/dist));if(facing<.02){continue;}let ray=d/dist;let radius=1./max(length(ray/radii),.001);if(dist>radius*3.+.012){continue;}let gap=max(0.,dist-radius);let influence=radius/(dist+.5*radius);occ+=facing*influence*influence*exp(-gap/max(.008,radius*.6));}}normals[i]=vec4<f32>(nn,clamp(occ*1.55,0.,.8));}
  @compute @workgroup_size(64) fn findEscape(@builtin(global_invocation_id) id:vec3<u32>){
@@ -430,9 +532,9 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      let encoded=vec3<u32>((eventBits>>14u)&127u,(eventBits>>7u)&127u,eventBits&127u);
      let normal=normalize(vec3<f32>(encoded)/63.5-vec3<f32>(1.));
      let intensity=f32(eventBits>>21u)/255.;
-     let amplitude=min(2.4,intensity*(.24+u.v[27].z+3.*u.v[27].y));
+     let amplitude=min(2.4,intensity*(.24+u.v[27].z+3.*u.v[27].y))*(.66+.57*compliance());
      pulse=normal*amplitude*smoothstep(.24,1.,u.v[4].y);
-     hold=.105;
+     hold=.19;
    }
    stats[b].impact=vec4<f32>(pulse,hold);
    let oldScale=stats[b].rot1.w;let newScale=stats[b].center.w;var accepted=0.;
@@ -465,8 +567,8 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    // centre. This preserves all dimensionless edge and volume bounds.
    var shrink=1.;
    if(accepted<.25){
-     let relief=select(1.,1.-min(.022,dt()*.94),oldScale>.55);
-     shrink=min(relief,newScale/max(.25,oldScale));
+     // Never deflate a held shape to pay for a rejected distortion.
+     shrink=min(1.,newScale/max(.25,mix(oldScale,newScale,accepted)));
    }
    stats[b].escape=vec4<f32>(shift,shrink);
    stats[b].center=vec4<f32>(oldCenter/max(n,1.),mix(oldScale,newScale,accepted)*shrink);
@@ -488,14 +590,23 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    prev[i]=vec4<f32>(q-retained-kick*f,p.w);
    dst[i]=vec4<f32>(q,p.w);
  }
+ @compute @workgroup_size(64) fn transmit(@builtin(global_invocation_id) id:vec3<u32>){
+   let b=id.x;if(b>=nbodies()){return;}
+   let h=bh(b);var sum=vec3<f32>(0.);var n=0.;
+   for(var k=0u;k<m[h+1u];k++){
+     let d=contactLoad(m[h]+k);sum+=d;n+=select(0.,1.,dot(d,d)>1e-14);
+   }
+   let pushOffset=cap(sum/max(4.,n),u.v[4].w)*(.36*u.v[25].w);
+   stats[b].escape=vec4<f32>(pushOffset,1.);
+ }
  @compute @workgroup_size(64) fn applyContacts(@builtin(global_invocation_id) id:vec3<u32>){
    let i=id.x;if(i>=nverts()){return;}let k=i*4u;let p=src[i];let n=f32(atomicLoad(&corr[k+3u]));
    let d=vec3<f32>(f32(atomicLoad(&corr[k])),f32(atomicLoad(&corr[k+1u])),f32(atomicLoad(&corr[k+2u])))/1000000.;
-   dst[i]=vec4<f32>(clamp(p.xyz+cap(d/max(1.,n*.55),clamp(length(stats[m[i*8u]].high.xyz-stats[m[i*8u]].low.xyz)*.13,.0004,.026)),-room(),room()),p.w);
+   dst[i]=vec4<f32>(clamp(p.xyz+stats[m[i*8u]].escape.xyz+cap(d/max(1.,n*.55),clamp(length(stats[m[i*8u]].high.xyz-stats[m[i*8u]].low.xyz)*.13,.0004,.026)),-room(),room()),p.w);
  }
  `;
  const renderCode=`
- struct Params{v:array<vec4<f32>,48>};
+ struct Params{v:array<vec4<f32>,50>};
  @group(0) @binding(0) var<uniform> u:Params;
  @group(0) @binding(1) var<storage,read> pos:array<vec4<f32>>;
  @group(0) @binding(2) var<storage,read> m:array<u32>;
@@ -534,18 +645,46 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      default:{}
    }
    let detail=u.v[26].x;let p=i.rest;var c=i.color;let accent=i.accent;
-   let q=p*10.5;let cell=floor(q);let jitter=vec3<f32>(hash(cell),hash(cell+vec3<f32>(11.)),hash(cell+vec3<f32>(37.)))*.42+.29;
-   let spot=length((fract(q)-jitter)*vec3<f32>(.9,1.13,1.));let radius=.11+.13*hash(cell+vec3<f32>(91.));let aa=max(.005,fwidth(spot));let dots=1.-smoothstep(radius-aa,radius+aa,spot);
-   let wave=sin(p.y*15.+sin(p.x*4.+p.z*3.)*.9+sin(p.z*6.)*.34);let grain=hash(floor(p*46.));let micro=sin(p.x*175.+sin(p.z*98.))*sin(p.y*161.+p.z*121.);let sparkle=pow(hash(floor(p*32.)),13.);let pigmentPatch=sin(p.x*4.+sin(p.z*5.))*sin(p.y*4.5+p.z*3.);
-   if(i.pattern%6u==0u){c=mix(c,vec3<f32>(.93,.88,.70),dots*.92*detail);}else if(i.pattern%6u==1u){c=mix(c,accent,smoothstep(-.10,.22,wave)*.86*detail);}else if(i.pattern%6u==3u){c=mix(c,mix(accent,vec3<f32>(.92,.75,1.),.55),sparkle*.92*detail);}else if(i.pattern%6u==4u){c=mix(c,accent,smoothstep(-.05,.16,pigmentPatch)*.92*detail);}else if(i.pattern%6u==5u){c*=mix(.90,1.07,grain*detail);}
-   let rough=clamp(select(.265,.49,i.pattern%6u==5u)*(select(1.,.90,high)),.12,.82);let metal=select(metallic,.015,i.pattern%6u==5u);let f0=mix(vec3<f32>(.04),c,metal);let nv=max(dot(n,v),0.);let reflection=reflect(-v,n);let spread=.035+rough*.34;
+   // Surface prints use rest-space phases and a pixel footprint. Periodic
+   // marks fade before their wavelength falls below two screen pixels.
+   let pixel=max(.0002,length(fwidth(p)));
+   let phase=p.y*12.+1.55*sin(3.1*p.x+2.4*p.z)+.48*sin(5.7*p.z-2.*p.x);
+   let curl=sin(p.x*4.+p.z*3.)+cos(p.y*5.-p.x*1.7)+.65*sin(p.z*5.6-p.y*2.);
+   let waves=sin(phase);
+   let silk=sin(phase*4.+curl*2.)*(1.-smoothstep(.025,.083,pixel));
+   let edge=clamp(pixel*6.,.018,.82);
+   let q=p*5.8;let cell=floor(q);let spot=length(fract(q)-vec3<f32>(.5));
+   let dots=(1.-smoothstep(.228-edge*.55,.228+edge*.55,spot))*(1.-smoothstep(.07,.18,pixel));
+   let fleck=length(fract(p*14.)-vec3<f32>(.5));
+   let sparkle=(1.-smoothstep(.16-edge,.16+edge,fleck))*(1.-smoothstep(.026,.081,pixel));
+   let vein=sin(4.2*curl+sin(phase*.7));
+   let pearl=.5+.5*cos(4.4*dot(n,v)+1.7*curl);
+   let plaid=sin(13.*p.x+4.*p.z)*cos(13.*p.y-5.*p.z);
+   let petals=sin(8.*p.x)*cos(8.*p.y)+sin(8.*p.y)*cos(8.*p.z)+sin(8.*p.z)*cos(8.*p.x);
+   var finish=.29;var pigment=c;
+   switch i.pattern{
+     case 0u:{pigment=mix(c,mix(accent,vec3<f32>(1.,.94,.83),.76),dots);}
+     case 1u:{pigment=mix(c,accent,smoothstep(-.12-edge,.32+edge,vein)*.8);pigment+=vec3<f32>(.06)*smoothstep(.80,1.,vein);}
+     case 3u:{pigment=mix(c,mix(accent,vec3<f32>(1.,.83,.64),.67),sparkle*.95);finish=.24;}
+     case 4u:{pigment=mix(c,accent,smoothstep(.12-edge,.12+edge,curl));}
+     case 5u:{pigment=c*(.96+.045*silk)+vec3<f32>(.08)*pow(1.-clamp(dot(n,v),0.,1.),2.);finish=.48;}
+     case 6u:{pigment=mix(c,accent,smoothstep(-edge,edge,waves));}
+     case 7u:{pigment=mix(c,accent,pearl*.62)+vec3<f32>(.055,.045,.08)*pearl;finish=.23;}
+     case 8u:{pigment=mix(c,accent,smoothstep(-edge,edge,plaid)*.82);finish=.39;}
+     case 9u:{pigment=mix(c,accent,1.-smoothstep(.22-edge,.22+edge,abs(petals)));}
+     case 10u:{pigment=mix(c,accent,.5+.48*sin(phase*.39+curl*.5));}
+     default:{}
+   }
+   c=mix(c,pigment,detail);
+   let rough=clamp((finish+u.v[49].w)*select(1.,.92,high),.17,.82);
+   let metal=select(metallic,.015,i.pattern==5u);let f0=mix(vec3<f32>(.04),c,metal);let nv=max(dot(n,v),0.);let reflection=reflect(-v,n);let spread=.035+rough*.34;
    let panelA=softbox(reflection,vec3<f32>(-.55,.65,1.),.11+spread,.045+spread*.42)*vec3<f32>(1.,.92,.83)*1.35;
    let panelB=softbox(reflection,vec3<f32>(.68,.15,1.),.08+spread*.75,.16+spread*.55)*vec3<f32>(.55,.72,1.)*.88;
    let panelC=softbox(reflection,vec3<f32>(-.15,-.8,.48),.32+spread,.05+spread*.35)*vec3<f32>(1.,.72,.78)*.44;
    let fresnel=fresnelSchlick(nv,f0);let envSpec=(panelA+panelB+panelC)*fresnel*envPower*(.30+1.05*(1.-rough));
    let ao=clamp(i.ao,0.,.85);let ambientOcclusion=1.-ao*.84;let directOcclusion=1.-ao*.16;let hemi=mix(ground,sky,clamp(n.y*.5+.5,0.,1.));let ambient=c*(1.-metal)*hemi*ambientPower*ambientOcclusion;
    let direct=(evaluateLight(n,v,keyDir,c,f0,rough,metal,keyColor*keyPower)+evaluateLight(n,v,fillDir,c,f0,rough,metal,fillColor*fillPower)+evaluateLight(n,v,rimDir,c,f0,rough,metal,rimColor*rimPower))*directOcclusion;
-   let backscatter=c*keyColor*pow(max(dot(-n,keyDir),0.),2.)*keyPower*.055;let highDetail=select(0.,(micro*.025+sparkle*.018)*detail,high);
+   let backscatter=c*keyColor*pow(max(dot(-n,keyDir),0.),2.)*keyPower*.055;let highDetail=select(0.,(silk*.002)*detail,high);
    let lit=(ambient+direct+envSpec+backscatter+vec3<f32>(highDetail))*exposure;let mapped=aces(lit);return vec4<f32>(pow(mapped,vec3<f32>(1./2.2)),1.);
  }
  `;
@@ -554,22 +693,22 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
  for(const mod of [module,renderModule]){const info=await mod.getCompilationInfo();const errors=info.messages.filter(x=>x.type==='error');if(errors.length){throw Error((mod===module?'Compute shader: ':'Render shader: ')+errors.map(x=>x.lineNum+': '+x.message).join('; '));}}
  const layout=device.createBindGroupLayout({entries:[{binding:0,visibility:ST.COMPUTE,buffer:{type:'uniform'}},...[1,2,3,4,5,6,7].map(binding=>({binding,visibility:ST.COMPUTE,buffer:{type:[1,4].includes(binding)?'read-only-storage':'storage'}}))]});
  const pipeLayout=device.createPipelineLayout({bindGroupLayouts:[layout]});
- const pipes={};for(const entryPoint of ['untangle','checkpointGel','acceptGel','applyGel','rawCharge','spreadCharge','drive','measure','boundsOnly','predict','elastic','contacts','edgeContacts','supportContacts','selfContacts','findEscape','applyEscape','applyContacts','makeNormals']){try{pipes[entryPoint]=await device.createComputePipelineAsync({layout:pipeLayout,compute:{module,entryPoint}})}catch(e){throw Error('Compute pipeline '+entryPoint+': '+e.message)}}
+ const pipes={};for(const entryPoint of ['neighbours','transmit','guardEdges','restorePose','restoreScale','untangle','checkpointGel','acceptGel','applyGel','rawCharge','budgetCharge','drive','measure','boundsOnly','predict','elastic','contacts','edgeContacts','supportContacts','selfContacts','findEscape','applyEscape','applyContacts','makeNormals']){try{pipes[entryPoint]=await device.createComputePipelineAsync({layout:pipeLayout,compute:{module,entryPoint}})}catch(e){throw Error('Compute pipeline '+entryPoint+': '+e.message)}}
  const groups=positions.map((p,i)=>device.createBindGroup({layout,entries:[uniform,p,positions[1-i],previous,staticData,stats,corrections,normals].map((buffer,binding)=>({binding,resource:{buffer}}))}));
  const rlayout=device.createBindGroupLayout({entries:[{binding:0,visibility:ST.VERTEX|ST.FRAGMENT,buffer:{type:'uniform'}},{binding:1,visibility:ST.VERTEX,buffer:{type:'read-only-storage'}},{binding:2,visibility:ST.VERTEX,buffer:{type:'read-only-storage'}},{binding:3,visibility:ST.VERTEX,buffer:{type:'read-only-storage'}}]});
  const renderPipe=await device.createRenderPipelineAsync({layout:device.createPipelineLayout({bindGroupLayouts:[rlayout]}),vertex:{module:renderModule,entryPoint:'vertexMain'},fragment:{module:renderModule,entryPoint:'fragmentMain',targets:[{format}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less'}});
  let highPipe=null;try{highPipe=await device.createRenderPipelineAsync({layout:device.createPipelineLayout({bindGroupLayouts:[rlayout]}),vertex:{module:renderModule,entryPoint:'vertexMain'},fragment:{module:renderModule,entryPoint:'fragmentMain',targets:[{format}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less'},multisample:{count:4}})}catch(e){console.warn('Rheon high-quality MSAA unavailable',e)}
  const renderGroups=positions.map(p=>device.createBindGroup({layout:rlayout,entries:[uniform,p,staticData,normals].map((buffer,binding)=>({binding,resource:{buffer}}))}));
  let lastPoints=new Map(),lastDt=0;
- let read=0,busy=false,redraw=true;const params=new Float32Array(48*4);
+ let read=0,busy=false,redraw=true;const params=new Float32Array(50*4);
  function resize(w,h,high=false){const dpr=high?Math.min(2.25,Math.max(1.5,(devicePixelRatio||1)*1.2)):Math.min(1.25,devicePixelRatio||1),nw=Math.max(1,Math.round(w*dpr)),nh=Math.max(1,Math.round(h*dpr));const nextSamples=high&&highPipe?4:1;if(nw===width&&nh===height&&samples===nextSamples)return;canvas.width=width=nw;canvas.height=height=nh;samples=nextSamples;redraw=true;depth?.destroy();msColor?.destroy();msColor=samples===4?device.createTexture({size:[width,height],format,sampleCount:4,usage:GPUTextureUsage.RENDER_ATTACHMENT}):null;depth=device.createTexture({size:[width,height],format:'depth24plus',sampleCount:samples,usage:GPUTextureUsage.RENDER_ATTACHMENT});}
  function frame(options,points,advance=true){
    if(disposed||busy||!depth)return false;if(!advance&&!redraw)return false;redraw=false;
    const o=options,dt=Math.min(.022,Math.max(.004,o.dt));params.fill(0);
    params.set([N,B,dt,o.time],0);params.set([o.wx,o.wy,o.wz,edgeOffset],4);params.set([o.packing,o.idle,o.pressure,o.lighting||0],8);
-   params.set([o.rate,o.movement,o.mode==='press'?2:o.mode==='both'?1:0,Math.min(19,points.length)],12);
-   params.set([o.viscosity,Math.min(1,o.soft/2.2),Math.min(1,Math.max(0,(o.bulk-.16)/.315)),.0022],16);
-   params.set([o.friction??.6,o.strict?1:0,o.rounding??.55,o.glob??.4],96);params.set([skinHead,skinTerms,o.relaxation??.65,o.neighbour??.45],100);params.set([o.detail??1,o.highQuality?1:0,materialHead,accentHead],104);params.set([o.spin??.5,o.restitution??.02,o.rebound??.75,Math.max(2,Math.min(10,o.iterations|0))],108);
+   params.set([o.rate,o.movement,o.field||o.mode==='press'?2:o.mode==='both'?1:0,Math.min(19,points.length)],12);
+   params.set([o.viscosity,Math.min(1,o.soft/2.2),Math.min(1,Math.max(0,(o.bulk-.16)/.315)),o.margin??.0034],16);
+   params.set([o.friction??.6,o.strict?1:0,o.rounding??.55,o.glob??.4],96);params.set([skinHead,skinTerms,o.relaxation??.65,o.transfer??.75],100);params.set([o.detail??1,o.highQuality?1:0,materialHead,accentHead],104);params.set([o.spin??.5,o.restitution??.02,o.rebound??.75,Math.max(2,Math.min(10,o.iterations|0))],108);
    const nextPoints=new Map();
    points.slice(0,19).forEach((p,i)=>{
      const key=p.key??('pointer'+i), x=p.x*.06, y=p.z*.06;
@@ -583,6 +722,10 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    });
    if(advance)lastPoints=nextPoints;
    params.set([o.drag??.06,o.release??.55,lastDt?dt/lastDt:1],188);
+   // A field with random pressure disabled keeps a fixed base size.
+   const field=o.field;
+   params.set([field?(field.enabled?2:1):0,field?.clock??0,field?.collapse??.9,field?.seed??1],192);
+   params.set([Math.max(0,Math.min(1,(o.soft-2.2)/1.1)),field?.frequency??1,o.lightBg?1:0,o.roughness??0],196);
    if(advance)lastDt=dt;
    device.queue.writeBuffer(uniform,0,params);
    const encoder=device.createCommandEncoder();
@@ -590,14 +733,14 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    if(advance){
      const it=Math.max(2,Math.min(10,o.iterations|0));
      encoder.clearBuffer(corrections);
-     pass('checkpointGel',N);pass('rawCharge',B);pass('spreadCharge',B);pass('drive',B);pass('predict',N,true);
+     pass('checkpointGel',N);pass('rawCharge',B);pass('budgetCharge',B);pass('drive',B);pass('predict',N,true);
      function resolveContacts(edges,self,support){
        encoder.clearBuffer(corrections,0,N*16);
-       pass('contacts',N);
+       pass('neighbours',B);pass('contacts',N);
        if(edges)pass('edgeContacts',surfaceEdges.length/3);
        if(self)pass('selfContacts',N);
        if(support)pass('supportContacts',B*B);
-       pass('applyContacts',N,true);
+       pass('transmit',B);pass('applyContacts',N,true);
      }
      for(let i=0;i<it;i++){
        // Measure the compressed pose, not the pose before the contacts.
@@ -609,8 +752,17 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
        pass('boundsOnly',B);resolveContacts(true,o.strict||(j===1&&o.soft>1.05),true);
      }
      pass('untangle',N,true);pass('untangle',N,true);pass('acceptGel',B);pass('applyGel',N,true);
+     if(o.guard!==false){
+       encoder.clearBuffer(corrections,N*16,B*4);
+       // Recheck after rollback in case a third body entered a vacated gap.
+       for(let i=0;i<2;i++){
+         pass('boundsOnly',B);pass('neighbours',B);
+         pass('guardEdges',surfaceEdges.length/3);pass('restorePose',N,true);
+       }
+       pass('restoreScale',B);
+     }
    }
-   pass('boundsOnly',B);pass('makeNormals',N);const screenView=context.getCurrentTexture().createView();const p=encoder.beginRenderPass({colorAttachments:[{view:msColor?msColor.createView():screenView,...(msColor?{resolveTarget:screenView}:{}),clearValue:{r:0,g:0,b:0,a:1},loadOp:'clear',storeOp:'store'}],depthStencilAttachment:{view:depth.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'}});
+   pass('boundsOnly',B);pass('makeNormals',N);const screenView=context.getCurrentTexture().createView();const p=encoder.beginRenderPass({colorAttachments:[{view:msColor?msColor.createView():screenView,...(msColor?{resolveTarget:screenView}:{}),clearValue:o.lightBg?{r:1,g:1,b:1,a:1}:{r:0,g:0,b:0,a:1},loadOp:'clear',storeOp:'store'}],depthStencilAttachment:{view:depth.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'}});
    p.setPipeline(samples===4?highPipe:renderPipe);p.setBindGroup(0,renderGroups[read]);p.setIndexBuffer(index,'uint32');p.drawIndexed(indices.length);p.end();
    busy=true;device.queue.submit([encoder.finish()]);device.queue.onSubmittedWorkDone().catch(e=>{reportFailure(e.message||String(e))}).finally(()=>busy=false);return true;
  }

@@ -6,14 +6,17 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Critical Mass v.39 uses **Rheon WebGPU 0.16** for simulation, skinning and rendering. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Critical Mass requires WebGPU and stops with a retry option if the device is unavailable.
+Critical Mass v.40 and Pressure Field v.23 use **Rheon WebGPU 0.17** for simulation, skinning and rendering. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Critical Mass requires WebGPU and stops with a retry option if the device is unavailable.
 
-## WebGPU 0.16
+## WebGPU 0.17
 
-- `soft` ranges from 0 to 2.2 and controls edge compliance, resistance to shear and recovery toward the rotated rest shape. `bulk` ranges from 0.16 to 0.475 and controls whole-piece volume recovery.
+- `soft` ranges from 0 to 3.3 and controls edge compliance, resistance to shear and recovery toward the rotated rest shape. `bulk` ranges from 0.16 to 0.475 and controls whole-piece volume recovery.
 - Each elastic pass measures the deformed surface after the preceding contacts. Pressure acts along the surface volume gradient. Blocked vertices suppress pressure into their contacts, allowing exposed parts of the shape to expand. A fraction of the contact displacement spreads to adjacent surface vertices.
 - The solver limits requested volume to a share of the chamber when several areas inflate together. A rejected deformation can still contract uniformly, preserving normalized strain and signed tetrahedral volume.
-- Gesture points use stable keys and optional millisecond timestamps for swept contact. Neighbour inflation ends when input leaves. Rebound follows measured impact rather than a periodic drive.
+- Gesture points use stable keys and optional millisecond timestamps for swept contact. A direct hit sets full inflation. Release includes a short grace period and exponential decay. Contact transfers force without propagating inflation.
+- Elastic gel uses the earlier 2.2 softness profile. Above 2.2, progressively relax shear and rotational recovery, apply more of the gesture locally and limit excessive strain. Super squishy uses 3.3.
+- Pass `field` with `enabled`, `clock` (seconds), `seed`, `collapse` (0–1) and `frequency` (0–2) to select push-only interaction and autonomous pressure. With `enabled` false the target stays at 0.72. Omit `field` for direct inflation.
+- GPU body-pair lists narrow the contact search. A two-pass segment–triangle check rolls back intersecting cage proposals and imparts a separating velocity. Start with disjoint cages. A cascade longer than two checks, fast tunnelling or a smoothed skin outside its cage can still produce overlap.
 
 The design draws on SideFX's [Vellum pressure and tetrahedral constraints](https://www.sidefx.com/docs/houdini/nodes/sop/vellumconstraints.html) and [interleaved collision passes](https://www.sidefx.com/docs/houdini/nodes/sop/vellumsolver.html). Rheon implements its own GPU solver.
 
@@ -27,7 +30,7 @@ The design draws on SideFX's [Vellum pressure and tetrahedral constraints](https
 
 This is a developing real-time solver, not a claim of full Houdini Vellum parity.
 
-- WebGPU is still experimental and needs validation on target browsers and graphics hardware. The GPU and CPU solvers are not yet numerically identical.
+- WebGPU is experimental and needs validation on target browsers and graphics hardware. The GPU and CPU solvers are not yet numerically identical.
 - Surface and edge-edge contacts are sampled and iteratively projected; this is not exact continuous triangle-triangle collision detection. Deep overlaps and extreme high-speed crossings still need stress testing.
 - Self-collision is near-field sampled and can miss pathological folds.
 - The WebGPU renderer uses analytic studio panels and contact occlusion rather than a full HDR environment map with ray-traced shadows.
@@ -43,3 +46,5 @@ Serve the repository on localhost and open the WebGPU checks in a supported brow
 - `tests/webgpu-smoke.html` compiles the shaders and exercises both render quality levels.
 - `tests/gel-response.html` compares normalized axial deformation at five softness values for the same compressed test mesh.
 - `tests/gel-recovery.html` checks signed volume, strain, impacts and recovery over 240 frames. Diagnostic readbacks in these tests are disabled in the artwork.
+
+- `tests/pressure-sources.html` verifies local inflation, monotonic release and identical automatic targets with and without gestures.
