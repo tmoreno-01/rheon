@@ -6,19 +6,16 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-**Version 0.4.0 — volumetric XPBD refinement and experimental GPU-resident rendering.**
+Critical Mass v.39 uses **Rheon WebGPU 0.16** for simulation, skinning and rendering. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Critical Mass requires WebGPU and stops with a retry option if the device is unavailable.
 
-The CPU engine is Rheon 0.15.0. The WebGPU compute/render implementation is Rheon WebGPU 0.14. Both are used by Critical Mass V.38.
+## WebGPU 0.16
 
-## What changed in 0.4.0
+- `soft` ranges from 0 to 2.2 and controls edge compliance, resistance to shear and recovery toward the rotated rest shape. `bulk` ranges from 0.16 to 0.475 and controls whole-piece volume recovery.
+- Each elastic pass measures the deformed surface after the preceding contacts. Pressure acts along the surface volume gradient. Blocked vertices suppress pressure into their contacts, allowing exposed parts of the shape to expand. A fraction of the contact displacement spreads to adjacent surface vertices.
+- The solver limits requested volume to a share of the chamber when several areas inflate together. A rejected deformation can still contract uniformly, preserving normalized strain and signed tetrahedral volume.
+- Gesture points use stable keys and optional millisecond timestamps for swept contact. Neighbour inflation ends when input leaves. Rebound follows measured impact rather than a periodic drive.
 
-- Final collision resolution now runs after signed-volume acceptance, avoiding the previous ordering where the accepted gel pose could reintroduce overlaps after contact correction.
-- Eight final bilateral surface/edge contact projections after gel acceptance, with a low-cost support-plane fallback for parallel face overlaps, near-field self-contact and multi-direction inside-mesh classification.
-- Additional adaptive CPU substeps for highly compliant and fast-moving bodies.
-- Independent travelling flex forces on structured arms and tubes, plus reduced extreme-softness shape memory and tetrahedral stiffness, so crossed forms can bend and wobble at their ends instead of moving as a rigid junction.
-- Freeform gel preset uses lower volume retention, lower viscosity and spin damping, and more compliant movement.
-- WebGPU blob rendering now uses a GGX microfacet BRDF, energy-conserving diffuse/specular response, Fresnel, hemispherical ambient light, contact occlusion, and studio softbox reflections.
-- Higher-quality rendering retains optional 4× MSAA and more detailed specular response.
+The design draws on SideFX's [Vellum pressure and tetrahedral constraints](https://www.sidefx.com/docs/houdini/nodes/sop/vellumconstraints.html) and [interleaved collision passes](https://www.sidefx.com/docs/houdini/nodes/sop/vellumsolver.html). Rheon implements its own GPU solver.
 
 ## API
 
@@ -40,3 +37,9 @@ This is a developing real-time solver, not a claim of full Houdini Vellum parity
 
 - `npm test` runs the CPU test suite.
 - `npm run check` syntax-checks both CPU and WebGPU JavaScript entry points.
+
+Serve the repository on localhost and open the WebGPU checks in a supported browser.
+
+- `tests/webgpu-smoke.html` compiles the shaders and exercises both render quality levels.
+- `tests/gel-response.html` compares normalized axial deformation at five softness values for the same compressed test mesh.
+- `tests/gel-recovery.html` checks signed volume, strain, impacts and recovery over 240 frames. Diagnostic readbacks in these tests are disabled in the artwork.
