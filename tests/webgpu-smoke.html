@@ -25,6 +25,6 @@ try{
    if(lost.length)throw Error(lost.join('; '));
   }
  }
- status.textContent='PASS: all 17 compute pipelines, render pipeline, and 10 GPU physics/render frame pairs; '+engine.adapterLabel;
+ status.textContent='PASS: all 27 compute pipelines, render pipeline, and 10 GPU physics/render frame pairs; '+engine.adapterLabel;
 } catch(e) {status.textContent='FAIL: '+e.message;console.error(e);}
 </script>
