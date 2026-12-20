@@ -6,9 +6,15 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Critical Mass v.43 and Pressure Field v.26 use **Rheon WebGPU 0.20** for simulation, skinning and rendering. Flock v.41 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Critical Mass requires WebGPU and stops with a retry option if the device is unavailable.
+Critical Mass v.44 and Pressure Field v.27 use **Rheon WebGPU 0.21** for simulation, skinning and rendering. Flock v.42 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Critical Mass requires WebGPU and stops with a retry option if the device is unavailable.
 
-## WebGPU 0.20
+## WebGPU 0.21
+
+All three works and Aiming to Present v.12 share the five profiles in `rheon-soft-body/materials`. The host passes the selected profile to the solver. Each artwork keeps its own interaction and visual settings.
+
+- At upload, each node gets a quarter of the volume of each incident tetrahedron, or the supplied `masses`. The total comes from `mass`, the sum of `masses`, or rest volume in that order. We limit extreme mass ratios to 0.125–8 times the scene median. Inflation preserves material mass. The `weight` control (0.5–2) scales resistance to applied forces and wall response time.
+- Contact samples accumulate a common normal for each touching pair. Two parallel velocity projections distribute impact and expansion using opposing mass shares. Degree weighting limits summed impulses in packed clusters. Correcting centre velocity separately keeps local compression and shear. This is an approximate centre impulse model and does not solve full angular momentum.
+- Wall contact accumulates normal compression over multiple steps with bounded friction. The loaded face slows first. Flock uses two smaller steps for long frames with one readback, inspired by [Small Steps in Physics Simulation](https://matthias-research.github.io/pages/publications/smallsteps.pdf). See also [Detailed Rigid Body Simulation with XPBD](https://matthias-research.github.io/pages/publications/PBDBodies.pdf) for velocity-level impact response.
 
 - `soft` ranges from 0 to 3.3 and controls edge compliance, resistance to shear and recovery toward the rotated rest shape. `bulk` ranges from 0.16 to 0.475 and controls whole-piece volume recovery.
 - Each elastic pass measures the deformed surface after the preceding contacts. Pressure acts along the surface volume gradient. Blocked vertices suppress pressure into their contacts, allowing exposed parts of the shape to expand. A fraction of the contact displacement spreads to adjacent surface vertices.
@@ -56,3 +62,5 @@ Serve the repository on localhost and open the WebGPU checks in a supported brow
 - `tests/living-jelly.html` compares the time and magnitude of compression and rebound against a recorded Flock impulse response.
 - `tests/balloon-cycle.html` checks a round-ended tube for sustained flattening, rejected deformation steps and rapid refill.
 - `tests/wall-rebound.html` compares left and right impacts with bounce disabled and enabled, including tangential travel.
+- `tests/weighted-contact.html` checks mass ratios, momentum and kinetic energy against free flight, overtaking impacts and a growing chain at the wall.
+- `tests/super-squishy.html` compares a two-substep squeeze against the archived NeDO jelly setting at 1.40.
