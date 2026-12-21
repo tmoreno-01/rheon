@@ -6,31 +6,67 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-**Version 0.4.0 — volumetric XPBD refinement and experimental GPU-resident rendering.**
+Swell v.46 and Breathing Room v.29 use **Rheon WebGPU 0.23** for simulation, skinning and rendering. Soft Orbit v.44 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Critical Mass requires WebGPU and stops with a retry option if the device is unavailable.
 
-The CPU engine is Rheon 0.15.0. The WebGPU compute/render implementation is Rheon WebGPU 0.14. Both are used by Critical Mass V.38.
+## What changed in 0.23
 
-## What changed in 0.4.0
+Breathing Room separates the linear velocity and fitted angular velocity of each balloon from local deformation. A least-squares rotation fit stabilises thin shapes. Small residual vibrations dissipate faster than impacts. The current carries each centre while contact, pressure and gesture loads can still deform individual vertices. Pressure cycles advance on accepted simulation time, with a smooth slope at cycle boundaries.
 
-- Final collision resolution now runs after signed-volume acceptance, avoiding the previous ordering where the accepted gel pose could reintroduce overlaps after contact correction.
-- Eight final bilateral surface/edge contact projections after gel acceptance, with a low-cost support-plane fallback for parallel face overlaps, near-field self-contact and multi-direction inside-mesh classification.
-- Additional adaptive CPU substeps for highly compliant and fast-moving bodies.
-- Independent travelling flex forces on structured arms and tubes, plus reduced extreme-softness shape memory and tetrahedral stiffness, so crossed forms can bend and wobble at their ends instead of moving as a rigid junction.
-- Freeform gel preset uses lower volume retention, lower viscosity and spin damping, and more compliant movement.
-- WebGPU blob rendering now uses a GGX microfacet BRDF, energy-conserving diffuse/specular response, Fresnel, hemispherical ambient light, contact occlusion, and studio softbox reflections.
-- Higher-quality rendering retains optional 4× MSAA and more detailed specular response.
+Swell and Breathing Room track directional shortening along the surface mesh. A change in compression feeds a damped wave across connected edges. Two GPU buffers separate the prior wave from the new one. The rendering skin can crease even when inflated, with narrower contact folds giving way to larger fibre-aligned folds as a balloon loses pressure. This is a display layer and does not add collision triangles. Soft Orbit applies its strain response to the fur carrier.
+
+Run `tests/field-motion.html` for a seeded five-shape field with a sweeping gesture. Use `?still&stop=22` to check the same shapes with movement, contact and pressure cycling disabled. Test with a WebGPU browser over HTTPS or localhost.
+
+For the two-input stress cases, append `?stress` to either `tests/field-motion.html` or `tests/loaded-corner.html`. These run at pressure 2.4 and 6 respectively. They exercise 144 held frames followed by 36 release frames with a 22 ms timestep. The field test tracks centre travel and the loaded corner test subtracts translation before checking the deformation of the four loaded shapes. These small scenes catch regressions but cannot certify all possible configurations.
+
+## What changed in 0.22
+
+Critical Mass builds each cross from welded cells with six tetrahedra per cell. This gives a bent arm internal support along its length. The old hub connected every triangle directly to the centre. Rheon now projects edge crossings back onto the incident face, distributes the reaction across its vertices and limits local strain before testing the entire body. Critical Mass splits longer, high-pressure interaction steps in two. When the first separation attempt meets a wall, a sufficiently full cage can give up to 3.8% of its linear size while retaining the pressure target. The final rollback remains a safety measure for unresolved contacts. A zero acceptance fraction in a snapshot means the proposed deformation was rejected even if the centre moved.
+
+At rest, smoothing curved surfaces introduced force on the arms. The new solver removes that curvature force and the timed whole-body impact squeeze. Pressure Field uses extra skin detail within a triangle budget, with folds driven by pressure loss and local strain. These render folds do not create separate collision faces.
+
+### Reference points
+
+| System | What matters here |
+| --- | --- |
+| [NeDO Web Sim 0.5.0](https://registry.npmjs.org/nedo-web-sim/-/nedo-web-sim-0.5.0.tgz) in Flock v.38 | Stable Neo-Hookean tetrahedra, local step truncation and feature contacts. The Super Squishy test compares the width over 60 frames against a recorded NeDO sphere squeeze. It tests one load and shape. |
+| [SideFX Vellum](https://www.sidefx.com/docs/houdini/nodes/sop/vellumsolver.html) | Alternating constraint and collision passes help a growing object transfer pressure through a group. [Volume-based mass](https://www.sidefx.com/docs/houdini/nodes/sop/vellumconstraints.html) keeps mesh detail from defining weight. |
+| [PhysX FEM](https://nvidia-omniverse.github.io/PhysX/physx/5.4.1/docs/SoftBodies.html) | Separate simulation and collision tetrahedra allow different resolutions. Rheon uses one tetrahedral cage with a collision surface and subdivided display skin. |
+| Rheon WebGPU | Parallel Jacobi constraints, pressure and bounded contact impulses run on the GPU. A finite pass budget can leave residual overlap or shorten a step during severe compression. |
+
+## WebGPU 0.22
+
+All three works and Aiming to Present v.13 share the five profiles in `rheon-soft-body/materials`. The host passes the selected profile to the solver. Each artwork keeps its own interaction and visual settings.
+
+- At upload, each node gets a quarter of the volume of each incident tetrahedron, or the supplied `masses`. The total comes from `mass`, the sum of `masses`, or rest volume in that order. We limit extreme mass ratios to 0.125–8 times the scene median. Inflation preserves material mass. The `weight` control (0.5–2) scales resistance to applied forces and wall response time.
+- Contact samples accumulate a common normal for each touching pair. Two parallel velocity projections distribute impact and expansion using opposing mass shares. Degree weighting limits summed impulses in packed clusters. Correcting centre velocity separately keeps local compression and shear. This is an approximate centre impulse model and does not solve full angular momentum.
+- Wall contact accumulates normal compression over multiple steps with bounded friction. The loaded face slows first. Flock uses two smaller steps for long frames with one readback, inspired by [Small Steps in Physics Simulation](https://matthias-research.github.io/pages/publications/smallsteps.pdf). See also [Detailed Rigid Body Simulation with XPBD](https://matthias-research.github.io/pages/publications/PBDBodies.pdf) for velocity-level impact response.
+
+- `soft` ranges from 0 to 3.3 and controls edge compliance, resistance to shear and recovery toward the rotated rest shape. `bulk` ranges from 0.16 to 0.475 and controls whole-piece volume recovery.
+- Each elastic pass measures the deformed surface after the preceding contacts. Pressure acts along the surface volume gradient. Blocked vertices suppress pressure into their contacts, allowing exposed parts of the shape to expand. A fraction of the contact displacement spreads to adjacent surface vertices.
+- The solver limits requested volume to a share of the chamber when several areas inflate together. A rejected deformation can still contract uniformly, preserving normalized strain and signed tetrahedral volume.
+- Gesture points use stable keys and optional millisecond timestamps for swept contact. A direct hit starts a continuous ramp in log radius. Its speed depends on free space and recent compression. When a contact blocks one deformation it no longer switches off the pump. Release includes a short grace period and exponential decay. Contact transfers force without propagating inflation.
+- Elastic gel uses the earlier 2.2 softness profile. Above 2.2, progressively relax shear and rotational recovery, apply more of the gesture locally and limit excessive strain. Super squishy uses 3.3. The reference check uses a 60-frame Living jelly impulse on a double-layer sphere at jelly 1.15. The artwork presets add compliance and retain tangential movement for longer.
+- Pass `field` with `enabled`, `clock` (seconds), `seed`, `collapse` (0–1) and `frequency` (0–2) to select push-only interaction and autonomous pressure. With `enabled` false the target stays at 0.72. The optional body vectors `collapseAxis` and `collapseNormal` specify the retained length and flattened direction in material space. They must be independent. The solver orthonormalises them at upload. The three principal stretches multiply to one before uniform scaling. A bounded fraction of the inward velocity continues through deflation. The surface then responds to pressure, flow and contact without a prescribed twist or bend. Omit `field` for direct inflation.
+- GPU body-pair lists narrow the contact search. A parallel per-vertex strain check limits the accepted fraction for each body. A two-pass segment–triangle check first attempts to slide the deformed cage clear. A remaining conflict rejects intersecting distortion while retaining contraction and wall-constrained sliding. This lets a body release pressure while pushing clear of a jam. Start with disjoint cages. Critical Mass also projects strained tetrahedra locally when a body spans the chamber and checks pairs affected by rollback a third time. A longer contact cascade, fast tunnelling or a smoothed skin outside its cage can still produce overlap.
+- `wallBounce` ranges from 0 to 1 and defaults to 0.66. The solver records incoming wall speed separately on each screen axis. It preserves sliding velocity and consolidates impacts across multiple nodes of the same body. Centre motion and internal damping are independent.
+- Critical Mass and Pressure Field use differential flow drag, measured translation and contact impulses to deform the cage. The Critical Mass skin deepens locally concave, compressed regions. Pressure Field estimates slack from directional edge shortening as pressure drops. The renderer adds no clock-driven ripples.
+- Extra surface subdivision increases visible detail independently of the physical cage. Both canvas artworks reuse skin weights for identical mesh connectivity and cap requested levels at high populations. Flock handles fine mesh detail and fur in its own renderer.
+
+A short temporal filter smooths the visible skin. Collision detection uses the current cage. The display path allows at most two outstanding submissions.
+
+The design draws on SideFX's [Vellum pressure and tetrahedral constraints](https://www.sidefx.com/docs/houdini/nodes/sop/vellumconstraints.html), [interleaved collision passes](https://www.sidefx.com/docs/houdini/nodes/sop/vellumsolver.html) and [surface refinement](https://www.sidefx.com/docs/houdini/nodes/sop/vellumpostprocess.html). Rheon implements its own GPU solver.
 
 ## API
 
 - Default package entry: `rheon-soft-body` (CPU XPBD engine).
 - Experimental WebGPU entry: `rheon-soft-body/webgpu`.
-- The GPU solver keeps simulation and render buffers resident on the device; it does not read vertex buffers back to the CPU every frame.
+- The built-in WebGPU renderer keeps vertices on the device. For an external renderer, use `createRheonGPU(null, objects)` and await `step(options)` once per simulation frame. Each object supplies a shell, optional initial velocity, and per-node forces with masses. Flock reads one batch of positions and velocities per completed step for its separate fur renderer. Simulation stays on WebGPU.
 
 ## Current limitations
 
 This is a developing real-time solver, not a claim of full Houdini Vellum parity.
 
-- WebGPU is still experimental and needs validation on target browsers and graphics hardware. The GPU and CPU solvers are not yet numerically identical.
+- WebGPU is experimental and needs validation on target browsers and graphics hardware. The GPU and CPU solvers are not yet numerically identical.
 - Surface and edge-edge contacts are sampled and iteratively projected; this is not exact continuous triangle-triangle collision detection. Deep overlaps and extreme high-speed crossings still need stress testing.
 - Self-collision is near-field sampled and can miss pathological folds.
 - The WebGPU renderer uses analytic studio panels and contact occlusion rather than a full HDR environment map with ray-traced shadows.
@@ -40,3 +76,17 @@ This is a developing real-time solver, not a claim of full Houdini Vellum parity
 
 - `npm test` runs the CPU test suite.
 - `npm run check` syntax-checks both CPU and WebGPU JavaScript entry points.
+
+Serve the repository on localhost and open the WebGPU checks in a supported browser.
+
+- `tests/webgpu-smoke.html` compiles the shaders and exercises both render quality levels.
+- `tests/gel-response.html` compares normalized axial deformation at five softness values for the same compressed test mesh.
+- `tests/gel-recovery.html` checks signed volume, strain, impacts and recovery over 240 frames. Diagnostic snapshots are disabled in the artwork.
+- `tests/pressure-sources.html` verifies local inflation, monotonic release and identical automatic targets with and without gestures.
+- `tests/corner-release.html` starts with a crossed pair at a wall and checks motion and pressure recovery at zero friction in both modes.
+- `tests/living-jelly.html` compares the time and magnitude of compression and rebound against a recorded Flock impulse response.
+- `tests/balloon-cycle.html` checks a round-ended tube for sustained flattening, rejected deformation steps and rapid refill.
+- `tests/wall-rebound.html` compares left and right impacts with bounce disabled and enabled, including tangential travel.
+- `tests/weighted-contact.html` checks mass ratios, momentum and kinetic energy against free flight, overtaking impacts and a growing chain at the wall.
+- `tests/loaded-corner.html` drives four shapes including a cross into a shallow corner and checks deformation separately from centre movement over 113 frame transitions.
+- `tests/super-squishy.html` compares a two-substep squeeze against the archived NeDO jelly setting at 1.40.
