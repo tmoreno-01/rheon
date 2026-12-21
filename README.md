@@ -16,6 +16,8 @@ Swell and Breathing Room track directional shortening along the surface mesh. A 
 
 Run `tests/field-motion.html` for a seeded five-shape field with a sweeping gesture. Use `?still&stop=22` to check the same shapes with movement, contact and pressure cycling disabled. Test with a WebGPU browser over HTTPS or localhost.
 
+For the two-input stress cases, append `?stress` to either `tests/field-motion.html` or `tests/loaded-corner.html`. These run at pressure 2.4 and 6 respectively. They exercise 144 held frames followed by 36 release frames with a 22 ms timestep. The field test tracks centre travel and the loaded corner test subtracts translation before checking the deformation of the four loaded shapes. These small scenes catch regressions but cannot certify all possible configurations.
+
 ## What changed in 0.22
 
 Critical Mass builds each cross from welded cells with six tetrahedra per cell. This gives a bent arm internal support along its length. The old hub connected every triangle directly to the centre. Rheon now projects edge crossings back onto the incident face, distributes the reaction across its vertices and limits local strain before testing the entire body. Critical Mass splits longer, high-pressure interaction steps in two. When the first separation attempt meets a wall, a sufficiently full cage can give up to 3.8% of its linear size while retaining the pressure target. The final rollback remains a safety measure for unresolved contacts. A zero acceptance fraction in a snapshot means the proposed deformation was rejected even if the centre moved.
