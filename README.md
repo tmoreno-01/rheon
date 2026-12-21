@@ -6,11 +6,26 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Critical Mass v.44 and Pressure Field v.27 use **Rheon WebGPU 0.21** for simulation, skinning and rendering. Flock v.42 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Critical Mass requires WebGPU and stops with a retry option if the device is unavailable.
+Critical Mass v.45 and Pressure Field v.28 use **Rheon WebGPU 0.22** for simulation, skinning and rendering. Flock v.43 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Critical Mass requires WebGPU and stops with a retry option if the device is unavailable.
 
-## WebGPU 0.21
+## What changed in 0.22
 
-All three works and Aiming to Present v.12 share the five profiles in `rheon-soft-body/materials`. The host passes the selected profile to the solver. Each artwork keeps its own interaction and visual settings.
+Critical Mass builds each cross from welded cells with six tetrahedra per cell. This gives a bent arm internal support along its length. The old hub connected every triangle directly to the centre. Rheon now projects edge crossings back onto the incident face, distributes the reaction across its vertices and limits local strain before testing the entire body. Critical Mass splits longer, high-pressure interaction steps in two. When the first separation attempt meets a wall, a sufficiently full cage can give up to 3.8% of its linear size while retaining the pressure target. The final rollback remains a safety measure for unresolved contacts. A zero acceptance fraction in a snapshot means the proposed deformation was rejected even if the centre moved.
+
+At rest, smoothing curved surfaces introduced force on the arms. The new solver removes that curvature force and the timed whole-body impact squeeze. Pressure Field uses extra skin detail within a triangle budget, with folds driven by pressure loss and local strain. These render folds do not create separate collision faces.
+
+### Reference points
+
+| System | What matters here |
+| --- | --- |
+| [NeDO Web Sim 0.5.0](https://registry.npmjs.org/nedo-web-sim/-/nedo-web-sim-0.5.0.tgz) in Flock v.38 | Stable Neo-Hookean tetrahedra, local step truncation and feature contacts. The Super Squishy test compares the width over 60 frames against a recorded NeDO sphere squeeze. It tests one load and shape. |
+| [SideFX Vellum](https://www.sidefx.com/docs/houdini/nodes/sop/vellumsolver.html) | Alternating constraint and collision passes help a growing object transfer pressure through a group. [Volume-based mass](https://www.sidefx.com/docs/houdini/nodes/sop/vellumconstraints.html) keeps mesh detail from defining weight. |
+| [PhysX FEM](https://nvidia-omniverse.github.io/PhysX/physx/5.4.1/docs/SoftBodies.html) | Separate simulation and collision tetrahedra allow different resolutions. Rheon uses one tetrahedral cage with a collision surface and subdivided display skin. |
+| Rheon WebGPU | Parallel Jacobi constraints, pressure and bounded contact impulses run on the GPU. A finite pass budget can leave residual overlap or shorten a step during severe compression. |
+
+## WebGPU 0.22
+
+All three works and Aiming to Present v.13 share the five profiles in `rheon-soft-body/materials`. The host passes the selected profile to the solver. Each artwork keeps its own interaction and visual settings.
 
 - At upload, each node gets a quarter of the volume of each incident tetrahedron, or the supplied `masses`. The total comes from `mass`, the sum of `masses`, or rest volume in that order. We limit extreme mass ratios to 0.125–8 times the scene median. Inflation preserves material mass. The `weight` control (0.5–2) scales resistance to applied forces and wall response time.
 - Contact samples accumulate a common normal for each touching pair. Two parallel velocity projections distribute impact and expansion using opposing mass shares. Degree weighting limits summed impulses in packed clusters. Correcting centre velocity separately keeps local compression and shear. This is an approximate centre impulse model and does not solve full angular momentum.
@@ -63,4 +78,5 @@ Serve the repository on localhost and open the WebGPU checks in a supported brow
 - `tests/balloon-cycle.html` checks a round-ended tube for sustained flattening, rejected deformation steps and rapid refill.
 - `tests/wall-rebound.html` compares left and right impacts with bounce disabled and enabled, including tangential travel.
 - `tests/weighted-contact.html` checks mass ratios, momentum and kinetic energy against free flight, overtaking impacts and a growing chain at the wall.
+- `tests/loaded-corner.html` drives four shapes including a cross into a shallow corner and checks deformation separately from centre movement over 113 frame transitions.
 - `tests/super-squishy.html` compares a two-substep squeeze against the archived NeDO jelly setting at 1.40.
