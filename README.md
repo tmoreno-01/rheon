@@ -6,7 +6,15 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Critical Mass v.45 and Pressure Field v.28 use **Rheon WebGPU 0.22** for simulation, skinning and rendering. Flock v.43 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Critical Mass requires WebGPU and stops with a retry option if the device is unavailable.
+Swell v.46 and Breathing Room v.29 use **Rheon WebGPU 0.23** for simulation, skinning and rendering. Soft Orbit v.44 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Critical Mass requires WebGPU and stops with a retry option if the device is unavailable.
+
+## What changed in 0.23
+
+Breathing Room separates the linear velocity and fitted angular velocity of each balloon from local deformation. A least-squares rotation fit stabilises thin shapes. Small residual vibrations dissipate faster than impacts. The current carries each centre while contact, pressure and gesture loads can still deform individual vertices. Pressure cycles advance on accepted simulation time, with a smooth slope at cycle boundaries.
+
+Swell and Breathing Room track directional shortening along the surface mesh. A change in compression feeds a damped wave across connected edges. Two GPU buffers separate the prior wave from the new one. The rendering skin can crease even when inflated, with narrower contact folds giving way to larger fibre-aligned folds as a balloon loses pressure. This is a display layer and does not add collision triangles. Soft Orbit applies its strain response to the fur carrier.
+
+Run `tests/field-motion.html` for a seeded five-shape field with a sweeping gesture. Use `?still&stop=22` to check the same shapes with movement, contact and pressure cycling disabled. Test with a WebGPU browser over HTTPS or localhost.
 
 ## What changed in 0.22
 
