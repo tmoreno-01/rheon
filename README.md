@@ -6,7 +6,17 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Swell v.46 and Breathing Room v.29 use **Rheon WebGPU 0.23** for simulation, skinning and rendering. Soft Orbit v.44 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Critical Mass requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.47 and Pressure Field v.30 use **Rheon WebGPU 0.24** for simulation, skinning and rendering. Ruffled v.45 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+
+## Playground and contact tests
+
+Serve the repository over localhost or HTTPS and open [Rheon Playground](examples/playground.html) in a WebGPU browser. Drag across the stage to push and inflate. Compare the free scene with the loaded corner, change pressure, gravity, friction, material and lighting, then reset to the same layout. Submitted frames per second count accepted queue submissions. This is not a display timing measurement.
+
+WebGPU 0.24 evaluates signed distance directly against the deformed triangles inside the candidate boxes. Ambiguous closest features use a parity check. This avoids a voxel grid per balloon. Distances are sampled at simulation substeps, so fast motion can still tunnel. Edge intersection checks remain enabled.
+
+When fallback separation is necessary the solver accumulates the mass-weighted reactions of every crossed surface instead of choosing a neighbour by index. A bounded directional compression lets a corner give under load. After a failed step, the solver defers translation of blocked vertices to the whole cage. If the simultaneous update cannot advance, a GPU thread works on the affected body in its unused output buffer. It retries a quarter step with four sequential sweeps of the local length and signed volume constraints. Wall-facing gradients exclude blocked coordinates. A final validation checks the length and orientation bounds before the corrected pose is used. A failed retry retains the existing conservative fallback. The fallback can still engage on untested geometries.
+
+Check [loaded corner](tests/loaded-corner.html?stress) and [balloon motion](tests/field-motion.html?stress) after changes. Both include release and track surface movement separately from centre translation. These are five-body regression scenes, not an exhibition hardware benchmark.
 
 ## What changed in 0.23
 
