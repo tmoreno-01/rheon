@@ -256,7 +256,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
        let change=(goal-oldScale)*(1.-exp(-dt()*27.));
        scale=oldScale+clamp(change,-oldScale*min(.17,dt()*7.8),max(oldScale,.42)*min(.16,dt()*8.8)*resistance);
      }
-     normals[history(b)]=vec4<f32>(rate,drag,h0.zw);
+     normals[history(b)]=vec4<f32>(select(rate,h0.x,isField),drag,h0.zw);
      ratio=scale/max(.08,oldScale);
    }
    if(fit){
@@ -286,30 +286,33 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
  fn autonomousScale(a:u32)->f32{
    let seed=a*7853u+u32(u.v[48].w);
    // Independently stagger each deflation, quiet interval and fast refill.
-   let period=(7.7+4.7*random01(seed))/max(.12,u.v[49].y);
+   let period=max(3.2,(7.7+4.7*random01(seed))/max(.12,u.v[49].y));
    let clock=u.v[48].y/period+random01(seed+1u);
    let k=seed+u32(floor(clock))*17u;
    let t=fract(clock)*period;
    let start=.16+max(0.,period-3.2)*random01(k+2u);
-   let empty=start+.37+.21*random01(k+3u);
-   let refill=empty+.65+.50*random01(k+4u);
-   let full=refill+.21+.12*random01(k+5u);
+   let empty=start+.25+.49*random01(k+3u);
+   let refill=empty+.56+.69*random01(k+4u);
+   let full=refill+.17+.21*random01(k+5u);
    let depth=select(0.,u.v[48].z,u.v[49].y>.001);
-   let vent=smoothstep(start,empty,t)*(1.-smoothstep(refill,full,t));
+   // Split some releases into two smooth stages without discontinuities.
+   let pauseMix=.58*smoothstep(.42,.96,random01(k+7u));
+   let loss=mix(smoothstep(start,empty,t),
+       .61*smoothstep(start,mix(start,empty,.34),t)+.39*smoothstep(mix(start,empty,.61),empty,t),pauseMix);
+   let vent=loss*(1.-smoothstep(refill,full,t));
    let crest=smoothstep(refill,full,t)*(1.-smoothstep(full,full+.34,t));
-   let arc=sin(3.14159265*fract(clock));
+   let phase=fract(clock);
+   let arc=sin(3.14159265*(phase+(random01(k+8u)-.5)*1.42*phase*(1.-phase)));
    let swell=(.15+.35*random01(k+6u))*arc*arc*u.v[2].z;
    let rest=.72+swell+.037*crest*depth;
    return clamp(mix(rest,.24,vent*depth),.24,1.62);
  }
  @compute @workgroup_size(64) fn rawCharge(@builtin(global_invocation_id) id:vec3<u32>){
    let a=id.x;if(a>=nbodies()){return;}
-   if(u.v[48].x>.5){
-     stats[a].escape.w=select(.72,autonomousScale(a),u.v[48].x>1.5);
-     return;
-   }
+   let isField=u.v[48].x>.5;
+   let brush=isField&&u.v[28].z>.5;
    var hit=0.;
-   if(u.v[3].z<1.5){
+   if(u.v[3].z<1.5||brush){
      let h=bh(a);let c=stats[a].center.xy;
      for(var j=0u;j<u32(u.v[3].w);j++){
        let g=u.v[5u+j];if(g.w<=0.){continue;}
@@ -327,6 +330,19 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
        }
        if(hit>.5){break;}
      }
+   }
+   if(isField){
+     var baseScale=.72;
+     if(u.v[48].x>1.5){baseScale=autonomousScale(a);}
+     // Preserve a short pulse after a swept hit, independent of pump phase.
+     // Field mode does not need the global charge reduction.
+     let past=normals[history(a)];
+     let hold=select(0.,max(hit,past.x-dt()*2.35),brush);
+     normals[history(a)]=vec4<f32>(hold,past.yzw);
+     let peak=clamp(1.16+.18*u.v[2].z,1.16,1.62);
+     stats[a].rot0.w=mix(baseScale,max(baseScale,peak),smoothstep(0.,.64,hold));
+     stats[a].escape.x=1.;
+     return;
    }
    stats[a].escape.w=hit;
  }
@@ -452,8 +468,10 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    // Keep a fraction of inward surface momentum during pressure loss.
    // Both direction and amplitude come from the actual cage contraction.
    let contraction=offset-(p.xyz-c);
-   let follow=select(0.,.18+.17*floppy(),u.v[48].x>1.5&&body.center.w<body.rot1.w);
-   prev[i]=vec4<f32>(grown-cap(contraction*follow,.46*radius*dt()),p.w);
+   // A venting shell bends more on its leading face.
+   let wind=dot(travel,offset)/(max(length(offset),1e-6)*(.22+length(travel)));
+   let follow=select(0.,(.22+.24*floppy())*(1.+.72*wind),u.v[48].x>.5&&body.center.w<body.rot1.w);
+   prev[i]=vec4<f32>(grown-cap(contraction*follow,.68*radius*dt()),p.w);
    driveForce.y-=u.v[46].z;
    let step=velocity+springMove+driveForce*dt()*dt();
    dst[i]=vec4<f32>(projectRoom(b,grown+step,step),p.w);
@@ -912,9 +930,9 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let wave=clamp(oldWave.x+hdt*velocity,-.075,.075);
    normals[(4u-level)*nverts()+2u*nbodies()+i]=vec4<f32>(wave,velocity,squeeze,1.);
    let localEdge=ringLength/divisor;
-   let tuck=min(.112*radius,.26*localEdge);
-   let buckle=min(tuck,1.14*concavity+.72*tuck*smoothstep(.035,.18,squeeze));
-   let tight=buckle*softness*contrast*smoothstep(.038,.18,rms);
+   let tuck=min(.132*radius,.30*localEdge);
+   let buckle=min(tuck,1.20*concavity+.82*tuck*smoothstep(.025,.16,squeeze));
+   let tight=buckle*softness*contrast*smoothstep(.031,.16,rms);
    let relaxed=min(.46*span,.21*radius)*gate*(.65+.35*contrast);
    let previous=normals[tail];
    let limit=mix(tuck,min(.46*span,.21*radius),slack);
@@ -1292,7 +1310,9 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let d=y+.12*x*x-.05*x;
    let a=y-.46+.24*x;let b=y+.52+.18*x;
    let l=x-.54;let r=x+.56;
-   let vented=.88/(1.+48.*d*d)+.78/(1.+76.*a*a+4.*l*l)+.75/(1.+84.*b*b+4.*r*r);
+   let g=y-.31-.23*x*x;let h=y+.34+.12*x*x;
+   let gather=.48/(1.+132.*g*g+9.*r*r)+.42/(1.+145.*h*h+8.*l*l);
+   let vented=gather+.88/(1.+48.*d*d)+.78/(1.+76.*a*a+4.*l*l)+.75/(1.+84.*b*b+4.*r*r);
    return t.w*mix(1./(1.+10.*dot(t.xy,t.xy)),vented,smoothstep(.05,.47,t.z));
  }
  @vertex fn vertexMain(@builtin(vertex_index) i:u32)->VOut{
@@ -1438,6 +1458,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    params.set([o.drag??.06,o.release??.55,lastDt?dt/lastDt:1,external?1:0],188);
    // A field with random pressure disabled keeps a fixed base size.
    const field=o.field;
+   params[114]=field?.inflate?1:0; // spare z component of the first sweep origin
    params.set([field?(field.enabled?2:1):0,field?.clock??0,field?.collapse??.9,field?.seed??1],192);
    params.set([Math.max(0,Math.min(1,(o.soft-2.2)/1.1)),field?.frequency??1,o.jelly??(external?1.15:1.28),o.roughness??0],196);
    params[201]=Math.min(2,Math.max(.5,o.weight??1));
@@ -1457,7 +1478,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      }
      encoder.clearBuffer(corrections);
      pass('checkpointGel',N);
-     if(!external){pass('rawCharge',B);pass('budgetCharge',B);pass('drive',B);}
+     if(!external){pass('rawCharge',B);if(!o.field)pass('budgetCharge',B);pass('drive',B);}
      else pass('drive',B);
      pass('predict',N,true);
      if(B>1)pass('freeMotion',B);
