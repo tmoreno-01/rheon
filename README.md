@@ -100,3 +100,22 @@ Serve the repository on localhost and open the WebGPU checks in a supported brow
 - `tests/weighted-contact.html` checks mass ratios, momentum and kinetic energy against free flight, overtaking impacts and a growing chain at the wall.
 - `tests/loaded-corner.html` drives four shapes including a cross into a shallow corner and checks deformation separately from centre movement over 113 frame transitions.
 - `tests/super-squishy.html` compares a two-substep squeeze against the archived NeDO jelly setting at 1.40.
+
+### WebGPU material response (0.27)
+
+The five profiles exported by the materials module now supply six additional normalised controls. They can also be set directly on the frame options. Changes apply without rebuilding the cage.
+
+| Option | Effect of increasing it |
+| --- | --- |
+| hardening | Taut edges resist extension and the material recovers more strongly from large shear. |
+| buckling | Compressed surface edges yield sooner. The embedded skin folds along local directional shortening. |
+| redistribution | A blocked pressure correction moves more of the exposed surface. |
+| coupling | A local collision transfers more displacement to adjacent vertices and the centre. |
+| intake | Air flows in faster when commanded volume increases. |
+| exhaust | Air flows out faster when commanded volume falls. |
+
+External force-driven bodies use the first four controls. Fur follows the cage. The two air controls are for pressure-driven bodies only. The field reserves resting core volume before sharing spare chamber space. The limit is a geometric estimate and cannot guarantee a feasible arrangement of every shape.
+
+Serve the repository over localhost and open `tests/packed.html` in a WebGPU browser. The test measures vertex inclusion in neighbouring tetrahedra, volume error relative to the commanded size, recovery, signed cell volume and motion in twelve crowded cages. Inclusion samples do not count all possible edge or display-skin intersections. The strain-based render folds do not add collision geometry.
+
+Use `tests/packed.html?matched` for the lower fixed brush target of 1.16. The normal test requests 1.376, deliberately exceeding the estimated capacity of this particular chamber. The audit requires peak scale above 1.10, mean loaded volume error below 4%, recovery error below 1%, fewer than 0.2% of sampled vertices inside another cage, fewer than eight fully rejected body steps and no completely stationary cages during the sweep. These are regression limits for this fixture only. `tests/valves.html` compares filling and venting at two conductance settings and verifies both reach the same resting sizes.

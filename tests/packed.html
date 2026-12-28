@@ -1,0 +1,59 @@
+<!doctype html><meta charset="utf-8"><title>Rheon packed cell audit</title>
+<pre id="status">Running…</pre><canvas width=128 height=80></canvas><script type=module>
+import Rheon from '../src/rheon.js';
+import {materials} from '../src/rheon-materials.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+import {cage} from '../examples/cages.js';
+const status=document.querySelector('#status');
+let sim;
+try{
+ const objects=Array.from({length:12},(_,i)=>{
+  const c=[(i%4-1.5)*.127,(Math.floor(i/4)-1)*.127,0];
+  const d=cage([0,8,3,0][i%4],.083,c,i*.21,i,false);
+  const shell=Rheon.configureInflation(Rheon.createBody(d.positions,d.tetrahedra,d.surface),{scale:.72,structure:.5});
+  return {shell,skin:Rheon.buildSkin(d.surface,shell.n,1,.82)};
+ });
+ const errors=[];
+ sim=await createRheonGPU(document.querySelector('canvas'),objects,e=>errors.push(e),true);sim.resize(128,80);
+ const opts={...materials.extreme,wx:.264,wy:.20,wz:.087,dt:1/60,packing:1,idle:.3,rate:1,movement:.4,mode:'press',pressure:new URL(location.href).searchParams.has('matched')?0:1.2,strength:.18,reach:6,iterations:4,transfer:.8,margin:.0024};
+ let inside=0,samples=0,error=0,peak=0,recovery=0,blocked=0,stalled=0,last;
+ function det(a,b,c,d){
+  const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],u=c[0]-a[0],v=c[1]-a[1],w=c[2]-a[2],h=d[0]-a[0],j=d[1]-a[1],k=d[2]-a[2];
+  return x*(v*k-w*j)+y*(w*h-u*k)+z*(u*j-v*h);
+ }
+ for(let frame=0;frame<126;frame++){
+  const field={enabled:false,inflate:true,clock:frame/60};
+  if(!sim.frame({...opts,field,time:frame/60},frame>=12&&frame<66?[{x:0,z:0,r:1}]:[]))throw Error('Busy');
+  const a=await sim.snapshot(),off=a.length-36*objects.length;
+  if(errors.length||!a.every(Number.isFinite))throw Error('Bad state '+errors);
+  let base=0;
+  const bodies=objects.map(({shell:s},i)=>{
+   const pts=Array.from({length:s.n},(_,j)=>a.subarray(base+4*j,base+4*j+3));
+   if(last&&frame>=12&&frame<66&&pts.every((p,j)=>p.every((n,k)=>Math.abs(n-last[base+4*j+k])<1e-7)))stalled++;
+   base+=4*s.n;
+   const cells=[];let vol=0;
+   for(let k=0;k<s.tets.length;k+=4){
+    const t=[0,1,2,3].map(j=>pts[s.tets[k+j]]),v=det(...t);
+    if(!(v>0))throw Error('Cell inversion at '+frame);
+    vol+=v/6;cells.push(t);
+   }
+   const scale=a[off+i*36+3],dev=Math.abs(1-vol/(s.restVolume*scale**3));
+   peak=Math.max(peak,scale);if(frame>=24&&frame<66)error+=dev/504;
+   if(frame>=114)recovery+=dev/144;
+   if(!a[off+i*36+23])blocked++;
+   const bounds=[0,1,2].map(j=>{const arr=pts.map(p=>p[j]);return [Math.min(...arr),Math.max(...arr)]});
+   return {surface:Array.from(s.surfaceVertices,j=>pts[j]),cells,bounds};
+  });
+  last=a;
+  // Independently test vertex inclusion against all neighbouring tetrahedra.
+  if(frame>=24&&frame<66)for(const b of bodies)for(const p of b.surface){
+   samples++;
+   if(bodies.some(o=>o!==b&&o.bounds.every(([l,h],j)=>p[j]>l&&p[j]<h)&&o.cells.some(([u,v,w,z])=>
+    det(p,v,w,z)>0&&det(u,p,w,z)>0&&det(u,v,p,z)>0&&det(u,v,w,p)>0)))inside++;
+  }
+ }
+ const result={inside,samples,error,recovery,blocked,stalled,peak};
+ if(!(peak>1.1&&error<.04&&recovery<.01&&inside/samples<.002&&!stalled&&blocked<8))throw Error(JSON.stringify(result));
+ status.textContent='PASS '+JSON.stringify(result);
+}catch(e){status.textContent='FAIL '+e.message}finally{sim?.destroy()}
+</script>

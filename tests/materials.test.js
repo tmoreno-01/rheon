@@ -33,3 +33,14 @@ test('material links use a known preset and cannot select an uninitialised custo
     assert.equal(select.options.length,6);
   }
 });
+
+test('material response sliders stay bounded and distinguish firm and soft skins',()=>{
+ const names=['hardening','buckling','redistribution','coupling','intake','exhaust'];
+ for(const key of names) {
+   const settings=Object.values(materials).map(m=>m[key]);
+   assert.ok(settings.every(x=>Number.isFinite(x)&&x>=0&&x<=1),key);
+   assert.ok(new Set(settings).size>=3,key);
+ }
+ assert.ok(materials.extreme.buckling>materials.original.buckling);
+ assert.ok(materials.extreme.hardening<materials.original.hardening);
+});
