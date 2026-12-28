@@ -129,3 +129,5 @@ The frame option `flow` (0–2) scales transverse current gradients and motion-d
 - `tests/bending.html` compares a glancing collision against a free-flight control using RMS relative surface edge strain over 150 frames.
 - `tests/field-motion.html?gesture` sweeps a single cross without ambient motion or pressure cycling. It checks that local motion decays after release.
 - `tests/field-motion.html?still&stop=22` checks for self-excited deformation at rest.
+
+The WebGPU renderer filters vertex normals and computes slopes of compressed folds over each cage's welded edge neighbourhood before interpolating onto the display surface. Frame settings include `metallic`, `clearcoat`, `scatter` and `grain` (0–1), plus `roughness` as an offset. Clearcoat uses a second GGX lobe. Scattering uses a wrapped diffuse approximation. No ray tracing or volumetric transport is performed.
