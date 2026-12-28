@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {materials, populateMaterials} from 'rheon-soft-body/materials';
 
-test('shared profiles retain all five stable keys and progressively softer responses', () => {
-  assert.deepEqual(Object.keys(materials), ['original', 'alien', 'jelly', 'ultra', 'extreme']);
+test('shared profiles retain stable keys and progressively softer responses', () => {
+  assert.deepEqual(Object.keys(materials), ['original','alien','foam','jelly','latex','ultra','putty','classic','pudding','extreme']);
   let soft = 0, jelly = 0;
   for (const p of Object.values(materials)) {
     assert.ok(Object.isFrozen(p));
-    assert.ok(p.soft > soft && p.soft <= 3.3);
-    assert.ok(p.jelly > jelly && p.jelly <= 1.4);
+    assert.ok(p.soft > soft && p.soft <= 4.5);
+    assert.ok(p.jelly >= jelly && p.jelly <= 1.4);
     assert.ok(p.bulk >= .16 && p.bulk <= .475);
     assert.ok(p.weight >= .5 && p.weight <= 2);
     for (const k of ['friction', 'restitution', 'spin', 'drag', 'viscosity', 'rebound', 'release', 'wallBounce']) {
@@ -30,7 +30,7 @@ test('material links use a known preset and cannot select an uninitialised custo
     assert.equal(select.value, Object.hasOwn(materials, query) ? query : 'extreme');
     populateMaterials(select, 'alien');
     assert.equal(select.value,'alien');
-    assert.equal(select.options.length,6);
+    assert.equal(select.options.length,11);
   }
 });
 
