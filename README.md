@@ -119,3 +119,13 @@ External force-driven bodies use the first four controls. Fur follows the cage. 
 Serve the repository over localhost and open `tests/packed.html` in a WebGPU browser. The test measures vertex inclusion in neighbouring tetrahedra, volume error relative to the commanded size, recovery, signed cell volume and motion in twelve crowded cages. Inclusion samples do not count all possible edge or display-skin intersections. The strain-based render folds do not add collision geometry.
 
 Use `tests/packed.html?matched` for the lower fixed brush target of 1.16. The normal test requests 1.376, deliberately exceeding the estimated capacity of this particular chamber. The audit requires peak scale above 1.10, mean loaded volume error below 4%, recovery error below 1%, fewer than 0.2% of sampled vertices inside another cage, fewer than eight fully rejected body steps and no completely stationary cages during the sweep. These are regression limits for this fixture only. `tests/valves.html` compares filling and venting at two conductance settings and verifies both reach the same resting sizes.
+
+### Impact and bending in 0.29
+
+The velocity transfer pass weights the impact toward the loaded side about the mass centroid. Net linear impulse is unchanged by this weighting. The wall response also loads the leading side. Pressure Field keeps rotational damping separate from internal damping and dissipates small residual motion faster than large deformations.
+
+The frame option `flow` (0–2) scales transverse current gradients and motion-dependent drag on the cage. The artwork default is 1. External solvers default to 0 unless requested. Zero leaves cursor and collision response enabled. This is a bounded drag model, not a fluid solve. Render folds use a minimum directional shortening threshold on taut skins. Travelling waves can modulate existing folds but cannot cut new ones into an unstrained surface.
+
+- `tests/bending.html` compares a glancing collision against a free-flight control using RMS relative surface edge strain over 150 frames.
+- `tests/field-motion.html?gesture` sweeps a single cross without ambient motion or pressure cycling. It checks that local motion decays after release.
+- `tests/field-motion.html?still&stop=22` checks for self-excited deformation at rest.

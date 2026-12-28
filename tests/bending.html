@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Off-centre impact and recovery</title>
+<h1>Off-centre impact and recovery</h1>
+<pre id="status">Running…</pre><canvas width="240" height="120"></canvas>
+<script type="module">
+import {materials} from "../src/rheon-materials.js";
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+const status=document.querySelector('#status');
+const dt=1/60;
+const options={dt,wx:1,wy:1,wz:.5,soft:3.3,bulk:.45,jelly:1.26,spin:.14,drag:0,
+  friction:.015,rebound:.85,restitution:.08,viscosity:.09,iterations:4,transfer:.8};
+
+// A regular icosahedron with a central node. Equal geometry isolates the effect
+// of changing mass, independently of vertex count, curvature and contact area.
+const phi=(1+Math.sqrt(5))/2,verts=[],faces=[],cells=[];
+for(const a of [-1,1])for(const b of [-phi,phi])verts.push([0,a,b],[a,b,0],[b,0,a]);
+function edge(i,j){return Math.abs(Math.hypot(...verts[i].map((x,k)=>x-verts[j][k]))-2)<1e-6}
+for(let i=0;i<12;i++)for(let j=0;j<i;j++)if(edge(i,j))for(let k=0;k<j;k++){
+  if(!edge(i,k)||!edge(j,k))continue;
+  const [x,y,z]=verts[i],[u,v,w]=verts[j],[a,b,c]=verts[k];
+  const det=x*(v*c-w*b)-y*(u*c-w*a)+z*(u*b-v*a);
+  faces.push(...(det>0?[i,j,k]:[i,k,j]));
+  cells.push(12,i,j,k);
+}
+verts.push([0,0,0]);
+const half=.075;
+function body(x,y,vx,mass){
+  const points=Float32Array.from(verts.flat(),(v,k)=>v*half/phi+[x,y,0][k%3]);
+  const shell=Rheon.createBody(points,cells,faces);
+  const masses=Float32Array.from(shell.invMass,w=>mass/w);
+  return {shell,masses,velocity:Float32Array.from(points,(_,k)=>k%3===0?vx:0)};
+}
+// No current, pointer, inflation or procedural animation. Measure
+// changes in edge length so rigid translation and rotation score zero.
+try {
+ const objects=[body(-.10,.036,.37,1),body(.10,-.036,0,1),body(-.5,.58,.16,1)];
+ const sim=await createRheonGPU(null,objects);
+ const rest=2*half/phi;
+ const history=[];
+ try{
+   for(let frame=0;frame<150;frame++){
+     const q=await sim.step({...options,...materials.extreme,flow:0,substeps:2,wx:2});
+     if(!q.every(Number.isFinite))throw Error('Nonfinite position');
+     history.push(objects.map((obj,b)=>{
+       let error=0;
+       for(let i=0;i<12;i++)for(let j=0;j<i;j++)if(edge(i,j)){
+         const a=(b*13+i)*6,c=(b*13+j)*6;
+         const len=Math.hypot(q[a]-q[c],q[a+1]-q[c+1],q[a+2]-q[c+2]);
+         error+=(len/rest-1)**2;
+       }
+       return Math.sqrt(error/30);
+     }));
+   }
+ }finally{sim.destroy()}
+ const peak=Math.max(...history.map(r=>r[1]));
+ const idle=Math.max(...history.map(r=>r[2]));
+ const recovery=history.at(-1)[1];
+ const report=JSON.stringify({peak,idle,recovery,samples:history.filter((_,i)=>i%15===0).map(r=>+r[1].toFixed(4))});
+ if(peak<.02||idle>.002||recovery>peak*.55)throw Error(report);
+ status.textContent='PASS '+report;
+}catch(e){status.textContent='FAIL '+e.message;console.error(e)}
+</script>
