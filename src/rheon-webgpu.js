@@ -1,4 +1,4 @@
-/* Rheon WebGPU 0.25 — experimental GPU-resident tetrahedral Jacobi solver.
+/* Rheon WebGPU 0.26 — experimental GPU-resident tetrahedral Jacobi solver.
    Positions, previous positions, body AABBs, elastic constraints, contact corrections
    and indexed surface rendering stay on the device. Canvas mode requires no readback. External renderers can consume one batched stream.
    Critical Mass uses WebGPU for both physics and display. */
@@ -92,7 +92,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
  const state=external?new Float32Array(6*N):null;
  const staticData=make(Uint32Array.from(meta),U.STORAGE),stats=make(bodyStats,positionUsage),index=make(Uint32Array.from(indices),U.INDEX);
  // Checkpoint vertices, pre-step body transforms, then either surface strain or external accelerations.
- const normals=device.createBuffer({size:(2*N+7*B+(external?0:3*N))*16,usage:U.STORAGE|U.COPY_DST});const corrections=device.createBuffer({size:N*16+B*(B+5)*4+12*B*B,usage:U.STORAGE|U.COPY_DST}),uniform=device.createBuffer({size:51*16,usage:U.UNIFORM|U.COPY_DST});
+ const normals=device.createBuffer({size:(2*N+8*B+(external?0:3*N))*16,usage:U.STORAGE|U.COPY_DST});const corrections=device.createBuffer({size:N*16+B*(B+5)*4+12*B*B,usage:U.STORAGE|U.COPY_DST}),uniform=device.createBuffer({size:51*16,usage:U.UNIFORM|U.COPY_DST});
  const common=`
  struct Params { v: array<vec4<f32>,51> };
  struct Body { center:vec4<f32>, low:vec4<f32>, high:vec4<f32>, rot0:vec4<f32>, rot1:vec4<f32>, rot2:vec4<f32>, escape:vec4<f32>, pressure:vec4<f32>, impact:vec4<f32> };
@@ -148,7 +148,10 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
  fn lengthFactor(b:u32,sc:f32)->f32{
    if(u.v[48].x<.5||sc>=.72){return 1.;}
    let retained=select(.63,1.01,profile(b).w>.9);
-   return 1.+retained*(.72/max(.20,sc)-1.);
+   // Ease the last stretch out with a matched slope at both ends.
+   let gap=max(0.,.72-sc);
+   let u0=min(1.,gap/.14);
+   return 1.+retained*gap*u0*(2.-u0)/max(.20,sc);
  }
  // A vented membrane retains a wide face and loses depth. The principal
  // stretches multiply to one so pressure still means the same volume.
@@ -181,6 +184,8 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
  // Separate centre transport from local strain, especially while
  // pressure changes. Angular drag should never brake a translating body.
  fn motionSlot(b:u32)->u32{return arrayLength(&normals)-2u*nbodies()+2u*b;}
+ // One persistent vector per cage, before the five transport and motion slots.
+ fn valve(b:u32)->u32{return arrayLength(&normals)-6u*nbodies()+b;}
  fn transport(b:u32)->u32{return arrayLength(&normals)-5u*nbodies()+3u*b;}
  fn wallIndex(b:u32,d:u32)->u32{return nverts()*4u+(2u+d)*nbodies()+b;}
  // Limit surface travel to the display. Record contact direction only.
@@ -229,8 +234,13 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      let idleScale=.32+u.v[2].y*.185;
      let full=clamp((1.16+.18*u.v[2].z)*u.v[2].x,1.15,2.55);
      var goal=mix(idleScale,full*stats[b].escape.x,charge);
-     if(q>.5){goal=max(scale,goal);}
-     else if(scale>idleScale){goal=select(idleScale,scale,charge>.91);}
+     // A missed camera sample should not brake an expanding cage.
+     let memory=normals[valve(b)];
+     let linger=select(max(0.,memory.y-dt()),.085,q>.5);
+     if(!isField&&linger>0.){goal=max(scale,full*stats[b].escape.x);}
+     else if(scale>idleScale){
+       goal=mix(idleScale,scale,smoothstep(.80,.96,charge));
+     }
      if(isField){goal=q;}
      let oldScale=scale;stats[b].rot1.w=oldScale;
      // Throttle growth in a jam. Unloading still works at full speed.
@@ -245,18 +255,29 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      let err=log(max(.08,goal)/max(.08,oldScale));
      let span=(hi-lo)/(2.*room());
      let constrained=smoothstep(.70,1.,max(span.x,max(span.y,span.z)));
-     let speedLimit=select(2.4*u.v[25].z,mix(1.65,2.80,stats[b].escape.y)*u.v[3].x*resistance*(1.-.45*constrained),err>0.);
-     let desired=select(max(-speedLimit,err*1.94*u.v[25].z),speedLimit*tanh(4.8*err/max(.01,speedLimit)),err>0.);
-     var rate=mix(h0.x,desired,1.-exp(-dt()*18.));
-     if(err*rate<=0.){rate=0.;}
-     let loadLimit=mix(1.,.18,drag*constrained);
-     let growth=sign(err)*min(abs(err),min(.069,abs(rate)*dt()*select(1.,loadLimit,err>0.)));
-     scale=oldScale*exp(growth);
+     // Evolve flow in log radius. Integrate the exponential velocity
+     // response over the whole sample, even on uneven display intervals.
+     let free=mix(memory.z,stats[b].escape.y,1.-exp(-dt()*12.));
+     let ease=1.-.45*constrained;
+     let flow=mix(1.70,2.80,free)*u.v[3].x*resistance*ease;
+     var limit=select(2.4*u.v[25].z,flow,err>0.);
+     var gain=select(1.94*u.v[25].z,5.6,err>0.);
+     var response=19.;
      if(isField){
-       let change=(goal-oldScale)*(1.-exp(-dt()*27.));
-       scale=oldScale+clamp(change,-oldScale*min(.17,dt()*7.8),max(oldScale,.42)*min(.16,dt()*8.8)*resistance);
+       limit=select(6.65,7.65*resistance,err>0.);
+       gain=16.;
+       response=43.;
      }
-     normals[history(b)]=vec4<f32>(select(rate,h0.x,isField),drag,h0.zw);
+     let desired=limit*tanh(gain*err/max(.001,limit));
+     let turn=1.-exp(-response*dt());
+     let initial=select(0.,h0.x,h0.x*err>0.);
+     let rate=mix(initial,desired,turn);
+     let integral=desired*dt()+(initial-desired)*turn/response;
+     let capStep=select(.069,.142,isField);
+     let growth=sign(err)*min(abs(err),min(capStep,abs(integral)));
+     scale=oldScale*exp(growth);
+     normals[history(b)]=vec4<f32>(rate,drag,h0.zw);
+     normals[valve(b)]=vec4<f32>(memory.x,linger,free,0.);
      ratio=scale/max(.08,oldScale);
    }
    if(fit){
@@ -293,14 +314,16 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let start=.16+max(0.,period-3.2)*random01(k+2u);
    let empty=start+.25+.49*random01(k+3u);
    let refill=empty+.56+.69*random01(k+4u);
-   let full=refill+.17+.21*random01(k+5u);
+   let full=refill+.22+.22*random01(k+5u);
    let depth=select(0.,u.v[48].z,u.v[49].y>.001);
-   // Split some releases into two smooth stages without discontinuities.
-   let pauseMix=.58*smoothstep(.42,.96,random01(k+7u));
-   let loss=mix(smoothstep(start,empty,t),
-       .61*smoothstep(start,mix(start,empty,.34),t)+.39*smoothstep(mix(start,empty,.61),empty,t),pauseMix);
-   let vent=loss*(1.-smoothstep(refill,full,t));
-   let crest=smoothstep(refill,full,t)*(1.-smoothstep(full,full+.34,t));
+   // One monotone stroke per event. Vary the position of peak flow,
+   // without stopping mid-stroke or adding time-driven shape noise.
+   let drain=clamp((t-start)/(empty-start),0.,1.);
+   let fill=clamp((t-refill)/(full-refill),0.,1.);
+   let loss=smoothstep(0.,1.,drain+(random01(k+7u)-.5)*1.28*drain*(1.-drain));
+   let rise=smoothstep(0.,1.,fill+(random01(k+9u)-.5)*1.18*fill*(1.-fill));
+   let vent=loss*(1.-rise);
+   let crest=rise*(1.-smoothstep(full,full+.34,t));
    let phase=fract(clock);
    let arc=sin(3.14159265*(phase+(random01(k+8u)-.5)*1.42*phase*(1.-phase)));
    let swell=(.15+.35*random01(k+6u))*arc*arc*u.v[2].z;
@@ -336,9 +359,9 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      if(u.v[48].x>1.5){baseScale=autonomousScale(a);}
      // Preserve a short pulse after a swept hit, independent of pump phase.
      // Field mode does not need the global charge reduction.
-     let past=normals[history(a)];
+     let past=normals[valve(a)];
      let hold=select(0.,max(hit,past.x-dt()*2.35),brush);
-     normals[history(a)]=vec4<f32>(hold,past.yzw);
+     normals[valve(a)]=vec4<f32>(hold,past.yzw);
      let peak=clamp(1.16+.18*u.v[2].z,1.16,1.62);
      stats[a].rot0.w=mix(baseScale,max(baseScale,peak),smoothstep(0.,.64,hold));
      stats[a].escape.x=1.;
@@ -1614,4 +1637,11 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    try{device.destroy();}catch{}
    throw error;
  }
+}
+
+// Smooth RAF quantisation without accumulating unbounded catch-up work.
+// This function is pure so a rejected submission cannot consume time.
+export function pacedStep(sample, previous) {
+ const bounded=Math.max(.004,Math.min(.022,sample));
+ return previous ? previous+(bounded-previous)*.36 : bounded;
 }
