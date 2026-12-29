@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.58 and Pressure Field v.41 use **Rheon WebGPU 0.35** for simulation, skinning and rendering. Ruffled v.55 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.59 and Pressure Field v.42 use **Rheon WebGPU 0.36** for simulation, skinning and rendering. Ruffled v.56 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -160,3 +160,9 @@ The renderer now ranks up to twelve neighbouring planes by clearance. Each verte
 The strict contact mode uses hysteresis to switch between one and two substeps. The solver and the force API share the accepted substep duration, including the initial velocity seed. Contact damping acts on motion relative to mass-weighted translation, so a moving body can continue to travel through a collision.
 
 Run `tests/lobe.html` to sample the angled cross and offset sphere. A diagnostic pipeline captures the actual post-fold vertex positions in a float texture before projection. The test counts strict edge/triangle crossings on the physical, filtered and subdivided surfaces separately. This complements the facing depth test. Neither test proves that arbitrary contacts remain intersection-free between samples. No diagnostic readbacks run in the artworks.
+
+### 0.36 directional deformation
+
+Super Squishy responds to an applied push by compressing along its direction and displacing material onto both transverse axes. The added acceleration has zero trace and vanishes without a push. The volume and inversion constraints remain active. Ruffled's force-driven cages have lower restoring stiffness at moderate strains, retaining support for highly distorted elements.
+
+The new `tests/sweep.html` measures an inflating sweep using Chain Reaction's combined interaction. It divides edge lengths by the accepted scale to exclude uniform growth, checks signed cell volume and samples deformation through release. Pair it with the isolated press test, the angled crossing probe and the crowded corner and field tests.

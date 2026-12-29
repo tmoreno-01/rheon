@@ -1,4 +1,4 @@
-/* Rheon WebGPU 0.35 — experimental GPU-resident tetrahedral Jacobi solver.
+/* Rheon WebGPU 0.36 — experimental GPU-resident tetrahedral Jacobi solver.
    Positions, previous positions, body AABBs, elastic constraints, contact corrections
    and indexed surface rendering stay on the device. Canvas mode requires no readback. External renderers can consume one batched stream.
    Critical Mass uses WebGPU for both physics and display. */
@@ -451,7 +451,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    // The autonomous pressure cycle already supplies a restoring force.
    // Let it recover the shape without a second kick near the rest pose.
    let yieldStrength=select(.86+.067*smoothstep(.08,.34,distortion),.927,u.v[48].x>1.5);
-   let support=1.-u.v[52].z*select(yieldStrength*(1.-smoothstep(.51,.84,distortion)),.805*(1.-smoothstep(.43,.74,distortion)),driven());
+   let support=1.-u.v[52].z*select(yieldStrength*(1.-smoothstep(.51,.84,distortion)),.84*(1.-smoothstep(.43,.74,distortion)),driven());
    let springMove=offsetFromRest*k*compliance()*support;
    if(driven()){
      let accel=normals[nverts()+nbodies()+i].xyz;
@@ -475,11 +475,19 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let bounds=stats[b];let pad=max(vec3<f32>(.008),roomSize*.057);
    let towardCenter=(smoothstep(vec3<f32>(0.),pad,max(vec3<f32>(0.),-roomSize-bounds.low.xyz+pad))-smoothstep(vec3<f32>(0.),pad,max(vec3<f32>(0.),bounds.high.xyz-roomSize+pad)))*vec3<f32>(0.,0.,.19);
    let drift=flowVelocity*2.0+towardCenter*motion;
-   var push=vec2<f32>(0.);
+   var push=vec2<f32>(0.);var squeeze=vec3<f32>(0.);
    if(u.v[3].z>.5&&u.v[3].w>.5){
      let local=gesture(p.xyz);
      // Amplify differential traction, leaving uniform translation alone.
-     let gradientGain=.18+.53*compliance()+1.26*u.v[52].z;
+     // Compress along the applied force, allowing equal lateral spread.
+     // This trace-free strain field has no translation at the centroid.
+     let axis=vec3<f32>(g.xy,0.)*inverseSqrt(.015+dot(g.xy,g.xy));
+     let r=p.xyz-c;
+     let axial=axis*dot(axis,r);
+     let transverse=r*dot(axis,axis)-axial;
+     let traction=min(1.,length(g.xy))*u.v[52].z;
+     squeeze=(.5*transverse-axial)*traction*select(14.,select(8.,4.,u.v[48].x>1.5),u.v[48].x>.5);
+     let gradientGain=.18+.53*compliance()+select(1.46,select(1.72,1.22,u.v[48].x>1.5),u.v[48].x>.5)*u.v[52].z;
      push=(g.xy+cap(vec3<f32>(local.xy-g.xy,0.)*gradientGain,1.75).xy)*select(.86,1.72,u.v[48].x>.5);
    }
    var offset=(p.xyz-c)*stats[b].high.w;
@@ -517,7 +525,8 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      let residual=relative-rotation;
      let activity=length(residual)/max(.00001,bitcast<f32>(m[i*8u+7u])*body.center.w*dt());
      // Preserve rolling. Dissipate small vibrations faster than an impact.
-     let decay=internalDrag+mix(10.,2.8-2.25*compliance(),smoothstep(.12,1.25,activity));
+     let decay=internalDrag+mix(10.,2.8-2.25*compliance(),smoothstep(.12,1.25,activity))
+                    *(1.-select(.72,.46,u.v[48].x>1.5)*u.v[52].z*smoothstep(.14,.64,activity));
      let spinDrag=.7+2.8*clamp(u.v[27].x,0.,1.);
      velocity=cap(bulkStep*exp(-dt()*(.38+3.*u.v[47].x))+rotation*exp(-dt()*spinDrag)
                   +residual*exp(-dt()*decay),dt()*speed);
@@ -534,7 +543,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let current=cap(gradient*vec3<f32>(1.,1.,.42),1.6)*min(1.4,motion)
                     *min(.22,4.8*radius)*(.12+.88*compliance())*u.v[52].w;
    let dragStrain=flexLoad(offset,travel,radius,u.v[52].w)*(1.-.64*slack);
-   var driveForce=(drift+vec3<f32>(push,0.)+current)*mobilityScale+dragStrain;
+   var driveForce=(drift+vec3<f32>(push,0.)+current)*mobilityScale+dragStrain+squeeze;
    // Keep a fraction of inward surface momentum during pressure loss.
    // Both direction and amplitude come from the actual cage contraction.
    let contraction=offset-(p.xyz-c);
@@ -594,7 +603,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let strain=length(residual)/extent;
    // Relax shear independently of chamber pressure and inversion repair.
    // Restore full support at high local strain to keep thin lobes intact.
-   let yieldFactor=u.v[52].z*select(1.-smoothstep(.49,.85,strain),.935*(1.-smoothstep(.42,.77,strain)),driven());
+   let yieldFactor=u.v[52].z*select(1.-smoothstep(.49,.85,strain),.956*(1.-smoothstep(.42,.77,strain)),driven());
    let stiffen=smoothstep(.34+.12*u.v[52].z,.96,strain);
    let spring=(106.*(1.-compliance())+(195.+335.*u.v[51].x)*stiffen)*dt()*dt()/max(2.,u.v[27].w);
    // Ease a locally blocked distortion back into the valid range
@@ -1201,7 +1210,14 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    }
    // External acceleration inputs already supply node drag. Avoid
    // damping the same rebound twice.
-   dst[i]=vec4<f32>(impulse*(1.-exp(-98.*dt()))*select(1.,.10,driven()),0.);
+   // Give free shear time to oscillate. Restore dissipation in a
+   // compressed patch or near a wall before high frequencies build up.
+   let b=m[h];
+   let span=(stats[b].high.xyz-stats[b].low.xyz)/(2.*room());
+   let packing=smoothstep(.40,.74,max(span.x,max(span.y,span.z)));
+   let loaded=max(packing,smoothstep(0.,.75,normals[transport(b)+2u].w));
+   let gain=1.-select(.77,select(0.,.50,u.v[48].x>1.5),u.v[48].x>.5)*u.v[52].z*(1.-loaded);
+   dst[i]=vec4<f32>(impulse*(1.-exp(-98.*dt()))*select(gain,.10,driven()),0.);
  }
  // Repair locally before asking the whole body to shorten its step.
  @compute @workgroup_size(64) fn untangle(@builtin(global_invocation_id) id:vec3<u32>){repairLocal(id.x,false);}
@@ -1458,7 +1474,10 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let rebound=normals[motionSlot(m[i*8u])+1u].xy;
    let radius=max(vec2<f32>(.0001),.5*(body.high.xy-body.low.xy));
    let bias=clamp(-sign(rebound)*r.xy/radius,vec2<f32>(-1.),vec2<f32>(1.));
-   let response=rebound*(vec2<f32>(1.)+(.04+.12*floppy()+.28*compliance())*bias);
+   // A sharp impact reaches the wall-facing side first. Scale by the
+   // actual impulse per radius, so sustained contact cannot drive a pulse.
+   let impact=smoothstep(.35,2.,length(rebound/radius)/dt());
+   let response=rebound*(vec2<f32>(1.)+(.04+.12*floppy()+.28*compliance()+.30*u.v[52].z*impact*select(1.,0.,u.v[48].x>.5))*bias);
    prev[i]=vec4<f32>(q-retained-vec3<f32>(response,0.),p.w);
    dst[i]=vec4<f32>(q,p.w);
  }
@@ -1543,7 +1562,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let kick=next-normals[transport(b)].xyz;
    let axis=kick*inverseSqrt(max(1e-10,dot(kick,kick)));
    let span=max(.003,dot(abs(axis),stats[b].high.xyz-stats[b].low.xyz));
-   let hit=cap(kick,span*1.5)*dt()*.40*compliance()*smoothstep(.005,.08,length(kick)/span);
+   let hit=cap(kick,span*1.5)*dt()*(.40+.42*u.v[52].z*select(1.,0.,u.v[48].x>.5)*smoothstep(.22,1.4,length(kick)/span))*compliance()*smoothstep(.005,.08,length(kick)/span);
    var centre=0.;var mass=0.;
    if(dot(hit,hit)>0.){
      for(var j=0u;j<m[h+1u];j++){
