@@ -97,7 +97,7 @@ try{
  const stress=new URLSearchParams(location.search).has('stress');
  const gesture=p.has('gesture')&&!stress;
  const cfg={...materials.extreme,wx:.36,wy:.19,wz:.09,dt:.022,packing:1.12,idle:.30,
- rate:1,flow:gesture?0:1,movement:gesture?0:!stress&&p.has('still')?0:1,mode:'press',pressure:1.25,strength:1.2,reach:3.6,iterations:4,transfer:.65,relaxation:.85,glob:.40,rounding:.55};
+ rate:1,flow:gesture?0:1,margin:.00145,movement:gesture?0:!stress&&p.has('still')?0:1,mode:'press',pressure:1.25,strength:1.2,reach:3.6,iterations:4,transfer:.65,relaxation:.85,glob:.40,rounding:.55};
  if(stress)Object.assign(cfg,{packing:1.2,reach:5,pressure:2.4,strength:3});
  const shapes=gesture?[[12,.0,-.04,.083]]:[[12,-.21,.08,.084],[33,.25,-.09,.086],[29,.123,-.09,.089],[31,.115,.054,.09],[2,.25,.046,.088]];
  const objects=shapes.map(([kind,x,y,r],i)=>{

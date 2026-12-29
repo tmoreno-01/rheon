@@ -15,7 +15,7 @@ try{
  });
  const errors=[];
  sim=await createRheonGPU(document.querySelector('canvas'),objects,e=>errors.push(e),true);sim.resize(128,80);
- const opts={...materials.extreme,wx:.264,wy:.20,wz:.087,dt:1/60,packing:1,idle:.3,rate:1,movement:.4,mode:'press',pressure:new URL(location.href).searchParams.has('matched')?0:1.2,strength:.18,reach:6,iterations:4,transfer:.8,margin:.0024};
+ const opts={...materials.extreme,wx:.264,wy:.20,wz:.087,dt:1/60,packing:1,idle:.3,rate:1,movement:.4,mode:'press',pressure:new URL(location.href).searchParams.has('matched')?0:1.2,strength:.18,reach:6,iterations:4,transfer:.8,margin:.00145};
  let inside=0,samples=0,error=0,peak=0,recovery=0,blocked=0,stalled=0,last;
  function det(a,b,c,d){
   const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],u=c[0]-a[0],v=c[1]-a[1],w=c[2]-a[2],h=d[0]-a[0],j=d[1]-a[1],k=d[2]-a[2];

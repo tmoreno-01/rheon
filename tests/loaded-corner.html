@@ -18,6 +18,36 @@ try{
    return {shell,skin:Rheon.buildSkin(d.surface,shell.n,1,.82)};
  })
  const sim=await createRheonGPU(document.querySelector('canvas'),objects,e=>console.error(e),true);sim.resize(96,48)
+ // Independent signed triple-product test on accepted cages.
+ let crossings=0,candidates=0;
+ function checkPairs(a){
+   let off=0;
+   const meshes=objects.map(({shell:s})=>{
+     const point=i=>[a[off+i*4],a[off+i*4+1],a[off+i*4+2]];
+     const pts=Array.from({length:s.n},(_,i)=>point(i));off+=s.n*4;
+     const surf=s.surface,faces=[];
+     for(let k=0;k<surf.length;k+=3){
+       const tri=[pts[surf[k]],pts[surf[k+1]],pts[surf[k+2]]];
+       faces.push({tri,lo:[0,1,2].map(j=>Math.min(...tri.map(p=>p[j]))),hi:[0,1,2].map(j=>Math.max(...tri.map(p=>p[j])))});
+     }
+     return {pts,faces,edges:s.surfaceEdges};
+   });
+   const sub=(x,y)=>[x[0]-y[0],x[1]-y[1],x[2]-y[2]];
+   const cross=(x,y)=>[x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]];
+   const dot=(x,y)=>x[0]*y[0]+x[1]*y[1]+x[2]*y[2];
+   for(const m of meshes)for(const [i,j] of m.edges){
+     const p=m.pts[i],q=m.pts[j],d=sub(q,p);
+     const l=[0,1,2].map(k=>Math.min(p[k],q[k])),h=[0,1,2].map(k=>Math.max(p[k],q[k]));
+     for(const other of meshes)if(m!==other)for(const {tri,lo,hi} of other.faces){
+       if(h[0]<lo[0]||h[1]<lo[1]||h[2]<lo[2]||l[0]>hi[0]||l[1]>hi[1]||l[2]>hi[2])continue;
+       candidates++;
+       const [r,b,c]=tri,e=sub(b,r),f=sub(c,r),v=cross(d,f),det=dot(e,v);
+       if(Math.abs(det)<1e-13)continue;
+       const g=sub(p,r),u=dot(g,v)/det,w=cross(g,e),y=dot(d,w)/det,t=dot(f,w)/det;
+       if(u>0&&y>0&&u+y<1&&t>0&&t<1)crossings++;
+     }
+   }
+ }
  let minimumRatio=Infinity;
  function measureCells(a,base,shell,scale,frame){
    const t=shell.tets;
@@ -31,16 +61,17 @@ try{
      minimumRatio=Math.min(minimumRatio,volume/(shell.tetRest[i/4]*scale**3));
    }
  }
- let last;let rows=[],stop=stress?144:78
+ let last;const times=[];let rows=[],stop=stress?144:78
  for(let frame=0;frame<stop+36;frame++){
    const pair=[
      {x:cfg.wx/.06*.82+.4*Math.sin(.1*frame),z:-cfg.wy/.06*.72,key:'r'},
      {x:cfg.wx/.06*.54,z:-.65+.55*Math.cos(frame*.09),key:'l'}
    ];
    const pts=stress?(frame<stop?pair:[]):(frame<stop?[{x:.432/.06,z:-.15/.06,key:'hand'}]:[]);
-   if(!sim.frame({...cfg,time:frame*cfg.dt},pts))throw Error('busy');
+   const start=performance.now();if(!sim.frame({...cfg,time:frame*cfg.dt},pts))throw Error('busy');
    const a=await sim.snapshot(),off=a.length-36*objects.length;
-   if(!a.every(Number.isFinite))throw Error('Non-finite state')
+   if(frame>=8&&frame<stop)times.push(performance.now()-start);if(!a.every(Number.isFinite))throw Error('Non-finite state')
+   if(stress&&frame>=8)checkPairs(a);
    if(last){
     let base=0;
     rows.push(objects.map(({shell},j)=>{
@@ -71,8 +102,9 @@ try{
    }
    return {body:j+1,frozen,rejected,peak,end};
  });
- const cross=metrics[0];
- if(metrics.some(m=>m.frozen>(stress?0:3))||cross.peak<1.15||cross.end>.8)throw Error(JSON.stringify(metrics));
+ const cross=metrics[0];console.log('CROSSINGS',crossings,candidates);
+ times.sort((a,b)=>a-b);console.log("FRAME",times[Math.floor(times.length/2)],times[Math.floor(times.length*.95)]);
+ if(crossings||(stress&&metrics.some(m=>m.rejected>4))||metrics.some(m=>m.frozen>(stress?0:3))||cross.peak<1.15||cross.end>.8)throw Error(JSON.stringify(metrics));
  console.log('Minimum signed volume ratio',minimumRatio);
  status.textContent='PASS '+JSON.stringify(metrics);
 }catch(e){status.textContent='FAIL '+e.message;console.error(e)}

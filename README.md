@@ -131,3 +131,12 @@ The frame option `flow` (0–2) scales transverse current gradients and motion-d
 - `tests/field-motion.html?still&stop=22` checks for self-excited deformation at rest.
 
 The WebGPU renderer filters vertex normals and computes slopes of compressed folds over each cage's welded edge neighbourhood before interpolating onto the display surface. Frame settings include `metallic`, `clearcoat`, `scatter` and `grain` (0–1), plus `roughness` as an offset. Clearcoat uses a second GGX lobe. Scattering uses a wrapped diffuse approximation. No ray tracing or volumetric transport is performed.
+
+### 0.30 contact and frame timing
+
+Responsive mode keeps one simulation step when a pointer enters or leaves the screen. Strict high-pressure scenes reserve two steps at intervals of 12 ms or longer. Explicit two-step external solvers remain supported. Compute dispatches now share a pass until a clear, transfer or draw needs the encoder. Inflation uses a bounded growth increment and a second separation attempt before reverting a crossed proposal.
+
+The displayed Loop skin follows the accepted position in the same frame. For each contact, the renderer blends the local patch toward the original triangle with coefficients derived from its subdivision tree. The rest of the skin uses smooth weights. This requires the four-child triangle order used by buildSkin. It does not guarantee that all possible drawn triangles stay separate.
+
+- `tests/contact-skin.html` measures the minimum horizontal background gap near the centre of two expanding objects in nine framebuffer samples. The test reads the texture directly. A zero pixel gap alone cannot establish absence of intersection.
+- `tests/loaded-corner.html?stress` checks signed tetrahedral volumes, edge/triangle crossings between accepted cages, rejected moves and deformation stalls. It logs median and 95th percentile time for a submitted frame including diagnostic readback, excluding the first eight steps and the release. This is not exhibition FPS.
