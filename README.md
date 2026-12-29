@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.60 and Pressure Field v.43 use **Rheon WebGPU 0.37** for simulation, skinning and rendering. Ruffled v.57 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.61 and Pressure Field v.44 use **Rheon WebGPU 0.38** for simulation, skinning and rendering. Ruffled v.58 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -59,7 +59,7 @@ All three works and Aiming to Present v.19 share the ten profiles in `rheon-soft
 - Pass `field` with `enabled`, `clock` (seconds), `seed`, `collapse` (0–1) and `frequency` (0–2) to select push-only interaction and autonomous pressure. With `enabled` false the target stays at 0.72. The optional body vectors `collapseAxis` and `collapseNormal` specify the retained length and flattened direction in material space. They must be independent. The solver orthonormalises them at upload. The three principal stretches multiply to one before uniform scaling. A bounded fraction of the inward velocity continues through deflation. The surface then responds to pressure, flow and contact without a prescribed twist or bend. Omit `field` for direct inflation.
 - GPU body-pair lists narrow the contact search. A parallel per-vertex strain check limits the accepted fraction for each body. A two-pass segment–triangle check first attempts to slide the deformed cage clear. A remaining conflict rejects intersecting distortion while retaining contraction and wall-constrained sliding. This lets a body release pressure while pushing clear of a jam. Start with disjoint cages. Critical Mass also projects strained tetrahedra locally when a body spans the chamber and checks pairs affected by rollback a third time. A longer contact cascade, fast tunnelling or a smoothed skin outside its cage can still produce overlap.
 - `wallBounce` ranges from 0 to 1 and defaults to 0.66. The solver records incoming wall speed separately on each screen axis. It preserves sliding velocity and consolidates impacts across multiple nodes of the same body. Centre motion and internal damping are independent.
-- Critical Mass and Pressure Field use differential flow drag, measured translation and contact impulses to deform the cage. The Critical Mass skin deepens locally concave, compressed regions. Pressure Field estimates slack from directional edge shortening as pressure drops. The renderer adds no clock-driven ripples.
+- Chain Reaction and Pressure Field use local gestures, pressure changes and contact impulses to deform the cage. The Critical Mass skin deepens locally concave, compressed regions. Pressure Field estimates slack from directional edge shortening as pressure drops. The renderer adds no clock-driven ripples.
 - Extra surface subdivision increases visible detail independently of the physical cage. Both canvas artworks reuse skin weights for identical mesh connectivity and cap requested levels at high populations. Flock handles fine mesh detail and fur in its own renderer.
 
 A short temporal filter smooths the visible skin. Collision detection uses the current cage. The display path allows at most two outstanding submissions.
@@ -124,7 +124,7 @@ Use `tests/packed.html?matched` for the lower fixed brush target of 1.16. The no
 
 The velocity transfer pass weights the impact toward the loaded side about the mass centroid. Net linear impulse is unchanged by this weighting. The wall response also loads the leading side. Pressure Field keeps rotational damping separate from internal damping and dissipates small residual motion faster than large deformations.
 
-The frame option `flow` (0–2) scales transverse current gradients and motion-dependent drag on the cage. The artwork default is 1. External solvers default to 0 unless requested. Zero leaves cursor and collision response enabled. This is a bounded drag model, not a fluid solve. Render folds use a minimum directional shortening threshold on taut skins. Travelling waves can modulate existing folds but cannot cut new ones into an unstrained surface.
+The frame option `flow` (0–2) scales drag on the centre velocity of a body. The artwork default is 1. External solvers default to 0 unless requested. Zero leaves cursor and collision response enabled. This is a bounded drag model, not a fluid solve. Render folds use a minimum directional shortening threshold on taut skins. Travelling waves can modulate existing folds but cannot cut new ones into an unstrained surface.
 
 - `tests/bending.html` compares a glancing collision against a free-flight control using RMS relative surface edge strain over 150 frames.
 - `tests/field-motion.html?gesture` sweeps a single cross without ambient motion or pressure cycling. It checks that local motion decays after release.
@@ -174,3 +174,11 @@ The first subdivision pass retains the cage blend. Later passes use Loop edge an
 The solver damps relative edge motion under multiple simultaneous contacts. Free Super Squishy bodies have less edge damping. The display filter averages successive accepted poses before applying a time-dependent low-pass filter to the centre and vertices. The filter has about 1.4 frames of delay at 60 Hz. It does not feed back into physical positions.
 
 Run the stress variants of `field-motion.html` and `loaded-corner.html` with `?stress&tracking` to compare physical and displayed second differences alongside retained travel. Use `bending.html` and `stroke.html` to check recovery, and `lobe.html` to sample crossings after reconstruction.
+
+### 0.38 free flight and contact reversals
+
+Steering and flow resistance now act uniformly across the body. The solver stores the incident displacement of each vertex for one substep. When an edge reverses its axial motion, only the retraced component receives additional damping. Cursor-driven inflation retains a decaying estimate of neighbour support between intermittent contacts. Autonomous pressure keeps its own damping. Ruffled applies its drift to the whole cage and gates its additional inertial load on gestures or wall proximity.
+
+The built-in renderer filters the midpoint of successive accepted poses in two stages with the same coefficients for every vertex and the centre. This adds about two frames of delay at 60 Hz, up to three for automatic pressure. It is separate from the physical state and the external Ruffled renderer.
+
+Run `tests/flight.html` and `tests/flight.html?cross` to measure edge strain while the body travels under ambient steering. The motion audit also reports RMS retraced displacement per sample for the physical and display cages. Compare these results at the same frame interval. Slow changes of direction can contribute to this measure.

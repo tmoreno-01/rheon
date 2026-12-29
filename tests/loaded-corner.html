@@ -95,7 +95,7 @@ try{
    last=a
  }
  sim.destroy();
- if(stress)audit?.verify(.0019,.0044);else audit?.verify();
+ if(stress)audit?.verify(.0019,.0044,.000064);else audit?.verify();
  const metrics=objects.slice(1).map((_,j)=>{
    let run=0, frozen=0, rejected=0, peak=0, end=0;
    for(const row of rows){
