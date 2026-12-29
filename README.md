@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.59 and Pressure Field v.42 use **Rheon WebGPU 0.36** for simulation, skinning and rendering. Ruffled v.56 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.60 and Pressure Field v.43 use **Rheon WebGPU 0.37** for simulation, skinning and rendering. Ruffled v.57 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -166,3 +166,11 @@ Run `tests/lobe.html` to sample the angled cross and offset sphere. A diagnostic
 Super Squishy responds to an applied push by compressing along its direction and displacing material onto both transverse axes. The added acceleration has zero trace and vanishes without a push. The volume and inversion constraints remain active. Ruffled's force-driven cages have lower restoring stiffness at moderate strains, retaining support for highly distorted elements.
 
 The new `tests/sweep.html` measures an inflating sweep using Chain Reaction's combined interaction. It divides edge lengths by the accepted scale to exclude uniform growth, checks signed cell volume and samples deformation through release. Pair it with the isolated press test, the angled crossing probe and the crowded corner and field tests.
+
+### 0.37 inflated surfaces and rebound
+
+The first subdivision pass retains the cage blend. Later passes use Loop edge and vertex weights, including the valence-dependent rule at extraordinary vertices. These sparse weights are baked once. Triangle counts and solver topology are unchanged. The GPU eases curvature recovery through its limits and blends contact normals over a wider region than the collision margin.
+
+The solver damps relative edge motion under multiple simultaneous contacts. Free Super Squishy bodies have less edge damping. The display filter averages successive accepted poses before applying a time-dependent low-pass filter to the centre and vertices. The filter has about 1.4 frames of delay at 60 Hz. It does not feed back into physical positions.
+
+Run the stress variants of `field-motion.html` and `loaded-corner.html` with `?stress&tracking` to compare physical and displayed second differences alongside retained travel. Use `bending.html` and `stroke.html` to check recovery, and `lobe.html` to sample crossings after reconstruction.

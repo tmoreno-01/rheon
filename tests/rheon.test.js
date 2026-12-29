@@ -123,3 +123,28 @@ test('adaptive 3D contact stepping remains finite under overlapping motion', () 
     assert.ok(Number.isFinite(Rheon.volume(body)));
   }
 });
+
+test('inflated display rings use Loop edge weights and preserve translations', () => {
+  const cage=base.map((x,i)=>x*[2,1.5,1.8][i%3]);
+  const first=Rheon.buildSkin(faces,4,1,.83);
+  const second=Rheon.buildSkin(faces,4,2,.83);
+  const p=Rheon.skinPositions(first,cage);
+  const q=Rheon.skinPositions(second,cage);
+  const moved=Rheon.skinPositions(second,cage.map(x=>x+1));
+  // Each new edge point should see both incident triangles symmetrically.
+  const ring=new Map();
+  for(let i=0;i<first.faces.length;i+=3)for(let j=0;j<3;j++){
+    const at=k=>first.faces[i+(j+k)%3];
+    const key=[at(0),at(1)].sort((a,b)=>a-b).join(':');
+    if(!ring.has(key))ring.set(key,[at(0),at(1)]);
+    ring.get(key).push(at(2));
+  }
+  let k=p.length;
+  for(const [a,b,c,d] of ring.values())for(let axis=0;axis<3;axis++){
+    const value=i=>p[3*i+axis];
+    const expected=(3*(value(a)+value(b))+value(c)+value(d))/8;
+    assert.ok(Math.abs(q[k++]-expected)<1e-6);
+  }
+  assert.equal(k,q.length);
+  assert.ok(q.every((x,i)=>Math.abs(moved[i]-x-1)<1e-6));
+});

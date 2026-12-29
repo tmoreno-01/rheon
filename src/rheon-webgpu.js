@@ -1,4 +1,4 @@
-/* Rheon WebGPU 0.36 — experimental GPU-resident tetrahedral Jacobi solver.
+/* Rheon WebGPU 0.37 — experimental GPU-resident tetrahedral Jacobi solver.
    Positions, previous positions, body AABBs, elastic constraints, contact corrections
    and indexed surface rendering stay on the device. Canvas mode requires no readback. External renderers can consume one batched stream.
    Critical Mass uses WebGPU for both physics and display. */
@@ -980,9 +980,13 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let last=normals[a];
    if(last.w>0.){
      if(u.v[46].w==0.){return;}
-     value=.375*current+.5*last+.125*normals[b];
+     // Average before filtering to cancel alternate-frame chatter.
+     // One pole, shared by the centre and every vertex, preserves
+     // constant velocity. Reduce history when frame time increases.
+     let memory=min(.50,exp(-u.v[46].w*46.));
+     value=mix(.5*(current+last),normals[b],memory);
    }
-   normals[b]=select(current,last,last.w>0.);
+   normals[b]=value;
    normals[a]=current;
    if(i<nverts()){dst[i]=value;}else{normals[c+i-nverts()]=value;}
  }
@@ -1176,7 +1180,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      slope+=t*(weight*(normals[stride+k].w-depth)/max(dot(t,t),1e-9));
      avg+=peer*weight;total+=weight;
    }
-   let filtered=mix(base,avg/max(1.,total),.38*smoothstep(.5,2.,total));
+   let filtered=mix(base,avg/max(1.,total),.55*smoothstep(.5,2.,total));
    let n=filtered.xyz+cap(slope*(1.65*u.v[51].y/max(1.,total)),.38);
    normals[outIndex]=vec4<f32>(n/max(1e-8,length(n)),filtered.w);
  }
@@ -1216,8 +1220,12 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let span=(stats[b].high.xyz-stats[b].low.xyz)/(2.*room());
    let packing=smoothstep(.40,.74,max(span.x,max(span.y,span.z)));
    let loaded=max(packing,smoothstep(0.,.75,normals[transport(b)+2u].w));
-   let gain=1.-select(.77,select(0.,.50,u.v[48].x>1.5),u.v[48].x>.5)*u.v[52].z*(1.-loaded);
-   dst[i]=vec4<f32>(impulse*(1.-exp(-98.*dt()))*select(gain,.10,driven()),0.);
+   // A free cage can ring after an impact. Neighbouring contacts
+   // absorb short edge oscillations without applying centre drag.
+   let pressure=normals[transport(b)+2u].w;
+   let crowd=smoothstep(select(1.,.65,u.v[48].x>1.5),2.25,pressure);
+   let gain=1.-select(.84,select(0.,.54,u.v[48].x>1.5),u.v[48].x>.5)*u.v[52].z*(1.-loaded)+.48*crowd;
+   dst[i]=vec4<f32>(impulse*(1.-exp(-98.*dt()))*select(gain,.10-.07*u.v[52].z*(1.-loaded)+.35*crowd,driven()),0.);
  }
  // Repair locally before asking the whole body to shorten its step.
  @compute @workgroup_size(64) fn untangle(@builtin(global_invocation_id) id:vec3<u32>){repairLocal(id.x,false);}
@@ -1556,7 +1564,9 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    // residual contact energy in the material frame, not its centre travel.
    let activity=smoothstep(.0,1.,normals[transport(b)+2u].w);
    // Autonomous cycles and external forces supply their own damping.
-   let contactDrag=select(activity*(1.-exp(-dt()*16.)),0.,driven()||u.v[48].x>1.5);
+   let cluster=smoothstep(select(1.,.58,u.v[48].x>1.5),2.2,normals[transport(b)+2u].w);
+   let rate=select(16.,0.,driven()||u.v[48].x>1.5)+cluster*17.;
+   let contactDrag=activity*(1.-exp(-dt()*rate));
    // A collision loads the near face before the trailing material.
    // Centre the profile on the mass centroid so the net impulse is unchanged.
    let kick=next-normals[transport(b)].xyz;
@@ -1628,7 +1638,14 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      travelling+=w*wave.x;let mh=u32(u.v[26].z)+v*3u;rest+=vec3<f32>(bitcast<f32>(m[mh]),bitcast<f32>(m[mh+1u]),bitcast<f32>(m[mh+2u]))*w;}
    let contactFit=smoothstep(.03,.7,load);
    let radius=bitcast<f32>(m[m[b]*8u+7u]);
-   let extent=min(.31*radius,.39*max(0.,plane-dot(axis,p)));
+   // Ease the tangent-plane correction through concavities and
+   // high curvature without a hard change in slope at either bound.
+   let offset=.39*(plane-dot(axis,p));
+   let width=max(.018*radius,1e-7);
+   let rise=clamp(offset+width,0.,2.*width);
+   let positive=max(0.,offset-width)+rise*rise/(4.*width);
+   let knee=clamp(positive-.26*radius,0.,.1*radius);
+   let extent=min(positive,.36*radius)-knee*knee/max(.2*radius,1e-7);
    let recovery=extent*smoothstep(.33,.76,length(axis))*(.72+.28*contactFit);
    // Ease the curvature offset into wall clearance instead of cutting
    // the recovered surface off at the viewport.
@@ -1651,6 +1668,9 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    var flat=vec3<f32>(0.);
    let limitStart=8u*u32(u.v[0].x)+5u*u32(u.v[0].y)+12u*body;
    let band=max(1e-6,min(.014*radius,.44*u.v[4].w));
+   // Blend shading across a wider strip than the geometric clearance.
+   // A subpixel clearance would snap an entire row of normals at once.
+   let feather=max(band,.044*radius);
    if(u.v[0].y>1.){
      // Intersect the ray from the filtered centre with all half-spaces.
      // Sequential normal projections can undo an earlier correction.
@@ -1660,8 +1680,9 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      for(var j=0u;j<12u;j++){
        let limit=normals[limitStart+j];if(dot(limit.xyz,limit.xyz)<.5){break;}
        let over=dot(p,limit.xyz)-limit.w+.04*band;
+       if(over<=-feather){continue;}
+       flat+=limit.xyz*smoothstep(-feather,feather*2.,over);
        if(over<=-band){continue;}
-       flat+=limit.xyz*smoothstep(-band,band*4.,over);
        let ramp=clamp(over+band,0.,2.*band);
        let inset=max(0.,over-band)+ramp*ramp/(4.*band);
        fraction=max(fraction,inset/max(1e-7,dot(ray,limit.xyz)));
