@@ -21,10 +21,15 @@ export function motionAudit() {
       older=previous;
       previous={physical,display};
     },
-    verify() {
+    verify(maxDelta=Infinity, minSpeed=0) {
       const change=Math.sqrt(visible/acceleration);
       const retained=Math.sqrt(shown/motion);
-      const report=JSON.stringify({count,change,retained});
+      // Physical displacement and second difference in world units per
+      // sample at the fixture's fixed interval, before display reconstruction.
+      const rawSpeed=Math.sqrt(motion/count);
+      const rawDelta=Math.sqrt(acceleration/count);
+      const report=JSON.stringify({count,change,retained,rawSpeed,rawDelta});
+      if (!(rawDelta<maxDelta && rawSpeed>minSpeed)) throw Error(report);
       if (!(count>0 && change<.93 && retained>.75 && retained<1.05)) throw Error(report);
       console.log('Motion audit',report);
     }

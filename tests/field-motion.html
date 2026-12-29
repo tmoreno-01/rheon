@@ -139,7 +139,7 @@ try{
    last=a
  }
  sim.destroy();
- audit?.verify();
+ if(stress)audit?.verify(.00139,.0040);else audit?.verify();
  const results=objects.map((_,i)=>{
    let stopped=0,longest=0,peak=0,travel=0;
    for(const frame of rows){

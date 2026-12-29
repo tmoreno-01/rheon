@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.47 and Pressure Field v.30 use **Rheon WebGPU 0.24** for simulation, skinning and rendering. Ruffled v.45 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.56 and Pressure Field v.39 use **Rheon WebGPU 0.33** for simulation, skinning and rendering. Ruffled v.53 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -140,3 +140,7 @@ The displayed Loop skin follows the accepted position in the same frame. For eac
 
 - `tests/contact-skin.html` measures the minimum horizontal background gap near the centre of two expanding objects in nine framebuffer samples. The test reads the texture directly. A zero pixel gap alone cannot establish absence of intersection.
 - `tests/loaded-corner.html?stress` checks signed tetrahedral volumes, edge/triangle crossings between accepted cages, rejected moves and deformation stalls. It logs median and 95th percentile time for a submitted frame including diagnostic readback, excluding the first eight steps and the release. This is not exhibition FPS.
+
+### 0.33 material response
+
+See [Super Squishy tests and design notes](docs/pressure-recovery.md) for physical movement, deformation and recovery checks. The presentation filter introduced in 0.32 is unchanged.

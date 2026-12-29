@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Pressure stroke and elastic recovery</title>
+<h1>Pressure stroke and elastic recovery</h1>
+<pre id="status">Running…</pre><canvas width="240" height="120"></canvas>
+<script type="module">
+import {materials} from "../src/rheon-materials.js";
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+const status=document.querySelector('#status');
+const dt=1/60;
+const options={dt,wx:1,wy:1,wz:.5,soft:3.3,bulk:.45,jelly:1.26,spin:.14,drag:0,
+  friction:.015,rebound:.85,restitution:.08,viscosity:.09,iterations:4,transfer:.8};
+
+// A regular icosahedron with a central node. Equal geometry isolates the effect
+// of changing mass, independently of vertex count, curvature and contact area.
+const phi=(1+Math.sqrt(5))/2,verts=[],faces=[],cells=[];
+for(const a of [-1,1])for(const b of [-phi,phi])verts.push([0,a,b],[a,b,0],[b,0,a]);
+function edge(i,j){return Math.abs(Math.hypot(...verts[i].map((x,k)=>x-verts[j][k]))-2)<1e-6}
+for(let i=0;i<12;i++)for(let j=0;j<i;j++)if(edge(i,j))for(let k=0;k<j;k++){
+  if(!edge(i,k)||!edge(j,k))continue;
+  const [x,y,z]=verts[i],[u,v,w]=verts[j],[a,b,c]=verts[k];
+  const det=x*(v*c-w*b)-y*(u*c-w*a)+z*(u*b-v*a);
+  faces.push(...(det>0?[i,j,k]:[i,k,j]));
+  cells.push(12,i,j,k);
+}
+verts.push([0,0,0]);
+const half=.075;
+function body(x,y,vx,mass){
+  const points=Float32Array.from(verts.flat(),(v,k)=>v*half/phi+[x,y,0][k%3]);
+  const shell=Rheon.createBody(points,cells,faces);
+  const masses=Float32Array.from(shell.invMass,w=>mass/w);
+  return {shell,masses,velocity:Float32Array.from(points,(_,k)=>k%3===0?vx:0)};
+}
+
+// Sweep over a stationary gel with no autonomous drift or inflation.
+// RMS change in edge length is insensitive to translation and rotation.
+let sim;
+try{
+ const {shell}=body(0,0,0,1);
+ Rheon.configureInflation(shell,{scale:.72,structure:.5});
+ const obj={shell,skin:Rheon.buildSkin(shell.surface,shell.n,1,.9)};
+ sim=await createRheonGPU(document.querySelector('canvas'),[obj],console.error,true);
+ sim.resize(96,48);
+ const cfg={...options,...materials.extreme,flow:0,movement:0,mode:'press',field:{enabled:false},reach:2.65,strength:1.2,rate:1,packing:1,idle:.3,pressure:1.05};
+ const rest=2*half/phi*.72;
+ const curve=[];
+ for(let t=0;t<135;t++){
+   const points=t<32?[{x:-1.4+t*.09,z:-.3,key:'pointer-0'}]:[];
+   if(!sim.frame({...cfg,time:t*dt},points))throw Error('busy');
+   const a=await sim.snapshot();
+   let sum=0;
+   for(let i=0;i<12;i++)for(let j=0;j<i;j++)if(edge(i,j)){
+     const len=Math.hypot(...[0,1,2].map(k=>a[4*i+k]-a[4*j+k]));
+     sum+=(len/rest-1)**2;
+   }
+   curve.push(Math.sqrt(sum/30));
+ }
+ const peak=Math.max(...curve),release=Math.max(...curve.slice(32,64)),end=curve.at(-1);
+ const report=JSON.stringify({peak,release,end,curve:curve.filter((_,i)=>i%10===0)});
+ if(!(peak>.11&&peak<.30&&release>.08&&end<peak*.40))throw Error(report);
+ status.textContent='PASS '+report;
+}catch(e){status.textContent='FAIL '+e.message}finally{sim?.destroy()}
+</script>

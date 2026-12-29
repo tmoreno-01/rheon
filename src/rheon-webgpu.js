@@ -1,4 +1,4 @@
-/* Rheon WebGPU 0.32 — experimental GPU-resident tetrahedral Jacobi solver.
+/* Rheon WebGPU 0.33 — experimental GPU-resident tetrahedral Jacobi solver.
    Positions, previous positions, body AABBs, elastic constraints, contact corrections
    and indexed surface rendering stay on the device. Canvas mode requires no readback. External renderers can consume one batched stream.
    Critical Mass uses WebGPU for both physics and display. */
@@ -299,8 +299,8 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
        den+=src[i].w*(dot(grad,grad)-.72*u.v[51].z*blocked*blocked);}
      let desired=stats[b].pressure.w*scale*scale*scale;
      let deficit=max(0.,(desired-vol)/max(1e-12,desired));
-     let boost=1.+u.v[51].z*.32*smoothstep(.025,.28,deficit);
-     let lambda=(desired-vol)/max(den,1e-20)*sqrt(floppy())*(.16+.54*u.v[4].z)*boost;
+     let boost=1.+u.v[51].z*.17*smoothstep(.025,.28,deficit);
+     let lambda=(desired-vol)/max(den,1e-20)*sqrt(floppy())*(.16+.54*u.v[4].z)*boost*(1.-.28*u.v[52].z);
      stats[b].pressure=vec4<f32>(lambda,max(.00012,length(hi-lo)*.016),vol,stats[b].pressure.w);
    }
    stats[b].center=vec4<f32>(c,scale);stats[b].low=vec4<f32>(lo,charge);stats[b].high=vec4<f32>(hi,ratio);
@@ -446,12 +446,14 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let fitted=body.rot0.xyz*localRest.x+body.rot1.xyz*localRest.y+body.rot2.xyz*localRest.z;
    let offsetFromRest=c+fitted-p.xyz;
    let distortion=length(offsetFromRest)/max(.0001,bitcast<f32>(m[i*8u+7u])*body.rot1.w);
-   let support=1.-.72*u.v[52].z*(1.-smoothstep(.40,.73,distortion));
+   // Force-driven cages have no inflation stress to restore shape.
+   // Retain a stronger large-strain spring in that case.
+   let support=1.-u.v[52].z*select(.86*(1.-smoothstep(.48,.84,distortion)),.74*(1.-smoothstep(.41,.74,distortion)),driven());
    let springMove=offsetFromRest*k*compliance()*support;
    if(driven()){
      let accel=normals[nverts()+nbodies()+i].xyz;
      let old=(p.xyz-prev[i].xyz+dst[i].xyz)*u.v[47].z;
-     let damp=exp(-dt()*(.04+1.4*u.v[47].x+6.2*u.v[4].x));
+     let damp=exp(-dt()*(.04+1.4*u.v[47].x+6.2*u.v[4].x)*(1.-.55*u.v[52].z));
      let carrier=normals[motionSlot(b)].xyz*dt();
      let load=flexLoad(p.xyz-c,carrier/dt(),max(.001,bitcast<f32>(m[i*8u+7u])),u.v[52].w);
      let v=cap(carrier*exp(-1.4*dt()*u.v[47].x)+(old-carrier)*damp+springMove*(1.+.18*smoothstep(1.15,1.34,jelly))+(accel/u.v[50].y+load)*dt()*dt(),dt()*2.8);
@@ -473,7 +475,9 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    var push=vec2<f32>(0.);
    if(u.v[3].z>.5&&u.v[3].w>.5){
      let local=gesture(p.xyz);
-     push=mix(g.xy,local.xy,.18+.53*compliance()+.23*u.v[52].z)*select(.86,1.72,u.v[48].x>.5);
+     // Amplify differential traction, leaving uniform translation alone.
+     let gradientGain=.18+.53*compliance()+1.08*u.v[52].z;
+     push=(g.xy+cap(vec3<f32>(local.xy-g.xy,0.)*gradientGain,1.75).xy)*select(.86,1.72,u.v[48].x>.5);
    }
    var offset=(p.xyz-c)*stats[b].high.w;
    if(u.v[48].x>.5&&min(body.center.w,body.rot1.w)<.72){
@@ -488,7 +492,9 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let roomPos=room()-c;let roomNeg=room()+c;
    let lowGrowth=max(vec3<f32>(0.),(c-body.low.xyz)*(1.+expansion)-roomNeg);
    let highGrowth=max(vec3<f32>(0.),(body.high.xyz-c)*(1.+expansion)-roomPos);
-   let roomShift=(lowGrowth-highGrowth)*.88;
+   // Let the wall-facing side flatten. Chamber pressure redistributes
+   // displaced volume over the rest of the surface.
+   let roomShift=(lowGrowth-highGrowth)*(.88-.58*u.v[52].z);
    let grown=c+offset+roomShift;
    let speed=max(.24*max(.35,u.v[3].y),length(body.high.xyz-body.low.xyz)*select(2.,1.35,floppy()>.5));
    let travel=normals[motionSlot(b)].xyz;
@@ -585,12 +591,14 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let strain=length(residual)/extent;
    // Relax shear independently of chamber pressure and inversion repair.
    // Restore full support at high local strain to keep thin lobes intact.
-   let yieldFactor=u.v[52].z*(1.-smoothstep(.39,.72,strain));
+   let yieldFactor=u.v[52].z*select(1.-smoothstep(.49,.85,strain),.90*(1.-smoothstep(.42,.77,strain)),driven());
    let stiffen=smoothstep(.34+.12*u.v[52].z,.96,strain);
    let spring=(106.*(1.-compliance())+(195.+335.*u.v[51].x)*stiffen)*dt()*dt()/max(2.,u.v[27].w);
    // Ease a locally blocked distortion back into the valid range
    // while leaving unblocked poses at their selected softness.
-   let repair=(1.-b.rot2.w)*smoothstep(.09,.45,strain)*.056;
+   // Restore support gradually in overstretched areas only. A shortened
+   // step on one lobe must not snap the entire body toward its rest pose.
+   let repair=smoothstep(.52,.94,strain)*.014;
    let memory=cap(residual*(max(.20*keep,flop*min(.16,spring))*(1.-.68*yieldFactor)+repair),extent*.055);
    var pressure=vec3<f32>(0.);var spreadLoad=vec3<f32>(0.);
    if(flop>.001&&m[h+3u]!=0u){
@@ -602,7 +610,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      pressure-=normal*min(0.,dot(pressure,normal))*.92;
      spreadLoad=cap(patchLoad/max(1.,nc)*((.30+.34*u.v[51].w+.70*u.v[25].w)*flop),extent*.036);
    }
-   let localCap=clamp(length(b.high.xyz-b.low.xyz)*.065,.0003,.012);let displacement=cap(edge/max(ne,1.)*(.98-.70*yieldFactor)+tet/max(nt,1.)*(1.15-.78*yieldFactor)+inversion/max(ni,1.)*1.30+rounding+memory+pressure+spreadLoad,localCap);
+   let localCap=clamp(length(b.high.xyz-b.low.xyz)*.065,.0003,.012);let displacement=cap(edge/max(ne,1.)*(.98-.84*yieldFactor)+tet/max(nt,1.)*(1.15-.92*yieldFactor)+inversion/max(ni,1.)*1.30+rounding+memory+pressure+spreadLoad,localCap);
    dst[i]=vec4<f32>(clamp(p.xyz+displacement,-room(),room()),p.w);
  }
  // Exact closest point and barycentric weights for a nondegenerate triangle.
@@ -1123,10 +1131,12 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      let q=src[k];let d=q.xyz-p.xyz;
      let relative=q.xyz-prev[k].xyz-vi;
      let degree=max(m[h+2u],m[k*8u+2u]);
-     let weight=min(.15,3.2/f32(degree))*p.w/max(1e-10,p.w+q.w);
+     let weight=min(.22,6.4/f32(degree))*p.w/max(1e-10,p.w+q.w);
      impulse+=d*(weight*dot(relative,d)/max(1e-12,dot(d,d)));
    }
-   dst[i]=vec4<f32>(impulse*(1.-exp(-98.*dt())),0.);
+   // External acceleration inputs already supply node drag. Avoid
+   // damping the same rebound twice.
+   dst[i]=vec4<f32>(impulse*(1.-exp(-98.*dt()))*select(1.,.10,driven()),0.);
  }
  // Repair locally before asking the whole body to shorten its step.
  @compute @workgroup_size(64) fn untangle(@builtin(global_invocation_id) id:vec3<u32>){repairLocal(id.x,false);}
@@ -1135,7 +1145,10 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let i=v;if(i>=nverts()){return;}
    let h=i*8u;let p=src[i];let sc=stats[m[h]].center.w;
    let span=(stats[m[h]].high.xyz-stats[m[h]].low.xyz)/(2.*room());
-   if(extra&&max(span.z,max(span.x,span.y))<.83&&stats[m[h]].rot2.w>=1.){dst[i]=p;return;}
+   // Blend in the tighter floor continuously as the walls close in.
+   // The signed-volume safety bound remains independent of this ramp.
+   let confined=smoothstep(.72,.98,max(span.z,max(span.x,span.y)));
+   if(extra&&confined==0.){dst[i]=p;return;}
    var sum=vec3<f32>(0.);var count=0.;
    for(var j=0u;j<m[h+2u];j++){
      let a=m[h+1u]+j*8u;
@@ -1151,7 +1164,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      if(m[a]!=1u){continue;}
      let v0=src[m[a+1u]];let v1=src[m[a+2u]];let v2=src[m[a+3u]];let v3=src[m[a+4u]];
      let x=v1.xyz-v0.xyz;let y=v2.xyz-v0.xyz;let z=v3.xyz-v0.xyz;
-     let gz=cross(x,y);let deficit=bitcast<f32>(m[a+5u])*sc*sc*sc*select(1.8,2.46,extra)-dot(gz,z);
+     let gz=cross(x,y);let deficit=bitcast<f32>(m[a+5u])*sc*sc*sc*select(1.8,1.8+.48*confined,extra)-dot(gz,z);
      if(deficit<=0.){continue;}
      let gx=cross(y,z);let gy=cross(z,x);let go=-gx-gy-gz;
      // A clamped wall node cannot contribute work along the blocked axis.
