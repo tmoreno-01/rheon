@@ -1,5 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>Breathing Room · pressure and motion</title>
 <pre id=status>Running…</pre><canvas width=96 height=48></canvas><script type=module>
+import {motionAudit} from './motion-audit.js';
+const audit=new URLSearchParams(location.search).has('tracking')?motionAudit():null;
 import Rheon from '../src/rheon.js';
 import {materials} from '../src/rheon-materials.js';
 const p=new URL(location.href).searchParams
@@ -108,15 +110,17 @@ try{
  const sim=await createRheonGPU(document.querySelector('canvas'),objects,e=>console.error(e),true);sim.resize(96,48)
  let last;let rows=[],stop=stress?144:+(p.get('stop')||112)
  for(let frame=0;frame<stop+36;frame++){
+   const sampleFrame=audit?frame-frame%3:frame;
    const pair=[
-     {x:cfg.wx/.06*.82+.4*Math.sin(.1*frame),z:-cfg.wy/.06*.72,key:'r'},
-     {x:cfg.wx/.06*.54,z:-.65+.55*Math.cos(frame*.09),key:'l'}
+     {x:cfg.wx/.06*.82+.4*Math.sin(.1*sampleFrame),z:-cfg.wy/.06*.72,key:'r'},
+     {x:cfg.wx/.06*.54,z:-.65+.55*Math.cos(sampleFrame*.09),key:'l'}
    ];
    const pts=stress?(frame<stop?pair:[]):(!p.has('still')&&frame<40?[{x:.045*frame,z:-1,key:'hand'}]:[]);
    cfg.field={enabled:!gesture&&(stress||!p.has('still')),seed:5,frequency:1.35,collapse:.98,clock:frame*cfg.dt*(stress?2:1)+2.5};
    if(!sim.frame({...cfg,time:frame*cfg.dt},pts))throw Error('busy');
    const a=await sim.snapshot(),off=a.length-36*objects.length;
    if(!a.every(Number.isFinite))throw Error('Non-finite state')
+   if(audit&&frame>6)await audit.sample(sim,a);
    if(last){
     let base=0;
     rows.push(objects.map(({shell},j)=>{
@@ -135,6 +139,7 @@ try{
    last=a
  }
  sim.destroy();
+ audit?.verify();
  const results=objects.map((_,i)=>{
    let stopped=0,longest=0,peak=0,travel=0;
    for(const frame of rows){

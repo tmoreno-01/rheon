@@ -1,6 +1,8 @@
 <!doctype html><meta charset="utf-8"><title>Rheon · loaded corner</title>
 <!-- Fixed Critical Mass v.45 geometry and seed. Count relative motion independently of translation. -->
 <pre id=status></pre><canvas width=96 height=48></canvas><script type=module>
+import {motionAudit} from './motion-audit.js';
+const audit=new URLSearchParams(location.search).has('tracking')?motionAudit():null;
 import Rheon from '../src/rheon.js';
 import {materials} from '../src/rheon-materials.js';
 
@@ -63,15 +65,17 @@ try{
  }
  let last;const times=[];let rows=[],stop=stress?144:78
  for(let frame=0;frame<stop+36;frame++){
+   const sampleFrame=audit?frame-frame%3:frame;
    const pair=[
-     {x:cfg.wx/.06*.82+.4*Math.sin(.1*frame),z:-cfg.wy/.06*.72,key:'r'},
-     {x:cfg.wx/.06*.54,z:-.65+.55*Math.cos(frame*.09),key:'l'}
+     {x:cfg.wx/.06*.82+.4*Math.sin(.1*sampleFrame),z:-cfg.wy/.06*.72,key:'r'},
+     {x:cfg.wx/.06*.54,z:-.65+.55*Math.cos(sampleFrame*.09),key:'l'}
    ];
    const pts=stress?(frame<stop?pair:[]):(frame<stop?[{x:.432/.06,z:-.15/.06,key:'hand'}]:[]);
    const start=performance.now();if(!sim.frame({...cfg,time:frame*cfg.dt},pts))throw Error('busy');
    const a=await sim.snapshot(),off=a.length-36*objects.length;
    if(frame>=8&&frame<stop)times.push(performance.now()-start);if(!a.every(Number.isFinite))throw Error('Non-finite state')
    if(stress&&frame>=8)checkPairs(a);
+   if(audit&&frame>6)await audit.sample(sim,a);
    if(last){
     let base=0;
     rows.push(objects.map(({shell},j)=>{
@@ -91,6 +95,7 @@ try{
    last=a
  }
  sim.destroy();
+ audit?.verify();
  const metrics=objects.slice(1).map((_,j)=>{
    let run=0, frozen=0, rejected=0, peak=0, end=0;
    for(const row of rows){
