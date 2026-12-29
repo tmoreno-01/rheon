@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.56 and Pressure Field v.39 use **Rheon WebGPU 0.33** for simulation, skinning and rendering. Ruffled v.53 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.57 and Pressure Field v.40 use **Rheon WebGPU 0.34** for simulation, skinning and rendering. Ruffled v.54 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -144,3 +144,11 @@ The displayed Loop skin follows the accepted position in the same frame. For eac
 ### 0.33 material response
 
 See [Super Squishy tests and design notes](docs/pressure-recovery.md) for physical movement, deformation and recovery checks. The presentation filter introduced in 0.32 is unchanged.
+
+### 0.34 contact clearance and Super Squishy
+
+Super Squishy now yields more under moderate shear and regains support near rest and under large strain. The signed volume guard stays active. Ruffled uses these mechanics through the external force API.
+
+The canvas renderer in Chain Reaction and Pressure Field measures opposing support points on the filtered cages. Each body stores up to six local separating planes. A smooth clamp on the final subdivision vertices keeps the rounded surfaces on their respective sides, with the shading normal following the flattened patch. The query starts before physical contact and adds no CPU readbacks. Deeply interlocking shapes fade back to the solver's triangle contacts. Multiple simultaneous planes and concave shapes can still intersect. This pass does not apply to Ruffled's external fur renderer.
+
+Run `tests/clearance.html` over localhost on a WebGPU browser. The diagnostic renders the two facing skins into separate depth maps along the squeeze axis. Negative separation indicates overlap in this fixture. The test requires all 25 samples to stay nonnegative and the mean clearance to stay below 0.004 world units. Pair it with `tests/contact-skin.html` for the front-view gap and `tests/loaded-corner.html?stress&tracking` for physical cage crossings.
