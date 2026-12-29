@@ -93,7 +93,7 @@ try{
  };
  const jitter=roughness(edges.slice(14)),outline=roughness(profiles);
  const report=JSON.stringify({maxScale,mean,jitter,outline});
- if(!(maxScale>1.2&&mean<.004&&jitter<.00085&&outline<1.8))throw Error(report);
+ if(!(maxScale>1.2&&mean<.004&&jitter<.000090&&outline<.56))throw Error(report);
  status.textContent='PASS '+report;
 }catch(e){status.textContent='FAIL '+e.message;console.error(e)}finally{sim?.destroy()}
 </script>

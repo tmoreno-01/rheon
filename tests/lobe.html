@@ -1,0 +1,135 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Angled contact · rendered triangle crossings</title>
+<h1>Angled contact · rendered triangle crossings</h1>
+<pre id="status">Running…</pre><canvas width="240" height="120"></canvas>
+<script type="module">
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+const status=document.querySelector('#status');
+const dt=1/60;
+const options={dt,wx:1,wy:1,wz:.5,soft:3.3,bulk:.45,jelly:1.26,spin:.14,drag:0,
+  friction:.015,rebound:.85,restitution:.08,viscosity:.09,iterations:4,transfer:.8};
+
+import {cage} from '../examples/cages.js';
+const side=Math.round(160*Math.min(2,Math.max(1.45,devicePixelRatio||1)));
+const params=new URLSearchParams(location.search);
+let target;
+// Read pixels directly from the canvas texture in this test only.
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('webgpu');
+let device,sim;
+const configure=ctx.configure.bind(ctx);
+ctx.configure=cfg=>{
+ device=cfg.device;
+ // Render the exact production vertices as one point per pixel into
+ // a float texture. Retrieve XYZ before projection and test in 3D.
+ const make=device.createRenderPipelineAsync.bind(device);
+ device.createRenderPipelineAsync=desc=>make({...desc,primitive:{topology:'point-list'},fragment:{...desc.fragment,targets:[{format:'rgba32float'}]}});
+ ctx.getCurrentTexture=()=>target;
+ const create=device.createShaderModule.bind(device);
+ device.createShaderModule=desc=>{
+   let code=desc.code;
+   if(code.includes('@vertex fn vertexMain')){
+     code=code.replace(/o\.clip=vec4<f32>[^;]+;/,
+       `o.world=p;o.clip=vec4<f32>((f32(i%${side}u)+.5)*2./${side}.-1.,1.-(f32(i/${side}u)+.5)*2./${side}.,.5,1.);`);
+     if(!code.includes("i%"+side+"u"))throw Error("Probe projection missing");
+     code=code.slice(0,code.indexOf('@fragment fn'))+
+       '@fragment fn fragmentMain(i:VOut)->@location(0) vec4<f32>{return vec4<f32>(i.world,1.);}';
+   }
+   return create({...desc,code});
+ };
+ configure({...cfg,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
+};
+try{
+ const objects=[-.062,.062].map((x,i)=>{
+   const kind=i?Number(params.get('k')??0):10;
+   const pos=[x,i?+.016:-.016,0],a=i?-.23:Number(params.get('a')??.54);
+   const d=cage(kind,.087,pos,.21*i,i,false);
+   const p=d.positions;
+   for(let k=0;k<p.length;k+=3){
+     const u=p[k]-x,v=p[k+1]-pos[1];
+     p[k]=x+u*Math.cos(a)-v*Math.sin(a);
+     p[k+1]=pos[1]+v*Math.cos(a)+u*Math.sin(a);
+   }
+   const shell=Rheon.createBody(p,d.tetrahedra,d.surface);
+   Rheon.configureInflation(shell,{scale:.65,structure:kind===10?1:.32});
+   const skin=Rheon.buildSkin(shell.surface,shell.n,1,.82);
+   return {shell,color:[.9,.8,.6],pattern:2,skin};
+ });
+ sim=await createRheonGPU(canvas,objects,console.error,true);
+ sim.resize(160,160);
+ if(canvas.width!==side||canvas.height!==side)throw Error("Unexpected target size");
+ target=device.createTexture({format:'rgba32float',size:[canvas.width,canvas.height],usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
+ const wx=.131,opts={...options,wx,wy:.10,wz:.115,packing:1,idle:.3,rate:1,
+ movement:0,mode:'press',pressure:.65,reach:4,strength:.15,soft:4.5,iterations:4};
+ const pitch=Math.ceil(canvas.width/16)*256;
+ const buffer=device.createBuffer({size:pitch*canvas.height,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+ // Compare the exact geometry at three stages of the frame. Reject
+ // endpoint and tangent touches. Counts refer to proper edge/face hits.
+ const physical=[],filtered=[],rendered=[];
+ let candidates=0;
+ function checkPairs(a,skinOnly=false){
+   let crossings=0;
+   let off=0;
+   const meshes=objects.map(({shell,skin})=>{
+     const point=i=>[a[off+i*4],a[off+i*4+1],a[off+i*4+2]];
+     const pts=Array.from({length:skinOnly?skin.offsets.length-1:shell.n},(_,i)=>point(i));off+=pts.length*4;
+     const surf=skinOnly?skin.faces:shell.surface,faces=[],edges=[];
+     for(let k=0;k<surf.length;k+=3){
+       const tri=[pts[surf[k]],pts[surf[k+1]],pts[surf[k+2]]];
+       for(let j=0;j<3;j++)if(surf[k+j]<surf[k+(j+1)%3])edges.push([surf[k+j],surf[k+(j+1)%3]]);
+       faces.push({tri,lo:[0,1,2].map(j=>Math.min(...tri.map(p=>p[j]))),hi:[0,1,2].map(j=>Math.max(...tri.map(p=>p[j])))});
+     }
+     return {pts,faces,edges};
+   });
+   const sub=(x,y)=>[x[0]-y[0],x[1]-y[1],x[2]-y[2]];
+   const cross=(x,y)=>[x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]];
+   const dot=(x,y)=>x[0]*y[0]+x[1]*y[1]+x[2]*y[2];
+   for(const m of meshes)for(const [i,j] of m.edges){
+     const p=m.pts[i],q=m.pts[j],d=sub(q,p);
+     const l=[0,1,2].map(k=>Math.min(p[k],q[k])),h=[0,1,2].map(k=>Math.max(p[k],q[k]));
+     for(const other of meshes)if(m!==other)for(const {tri,lo,hi} of other.faces){
+       if(h[0]<lo[0]||h[1]<lo[1]||h[2]<lo[2]||l[0]>hi[0]||l[1]>hi[1]||l[2]>hi[2])continue;
+       if(skinOnly)candidates++;
+       const [r,b,c]=tri,e=sub(b,r),f=sub(c,r),v=cross(d,f),det=dot(e,v);
+       if(Math.abs(det)<1e-13)continue;
+       const g=sub(p,r),u=dot(g,v)/det,w=cross(g,e),y=dot(d,w)/det,t=dot(f,w)/det;
+       if(u>1e-6&&y>1e-6&&u+y<1-1e-6&&t>1e-6&&t<1-1e-6)crossings++;
+     }
+   }
+   return crossings;
+ }
+ let maxScale=0;
+ for(let i=0;i<39;i++){
+   const field={enabled:false,inflate:true,clock:i*dt};
+   if(!sim.frame({...opts,field,time:i*dt},[{x:0,z:0,key:'hand'}]))throw Error('busy');
+   const capture=i===0||(i>=12&&i%2===0);
+   if(capture){
+     const enc=device.createCommandEncoder();
+     enc.copyTextureToBuffer({texture:ctx.getCurrentTexture()},{buffer,bytesPerRow:pitch},[canvas.width,canvas.height]);
+     device.queue.submit([enc.finish()]);
+   }
+   const data=await sim.snapshot();
+   maxScale=Math.max(maxScale,data[data.length-72+3]);
+   if(capture){
+     await buffer.mapAsync(GPUMapMode.READ);
+     const src=new Float32Array(buffer.getMappedRange());
+     const a=new Float32Array(canvas.width*canvas.height*4);
+     for(let j=0;j<canvas.height;j++)a.set(src.subarray(j*pitch/4,j*pitch/4+4*canvas.width),j*4*canvas.width);
+     const count=objects.reduce((n,o)=>n+o.skin.offsets.length-1,0);
+     if(count>canvas.width*canvas.height)throw Error('Probe overflow');
+     let offset=0;
+     for(const {skin} of objects){
+       for(const j of skin.faces)if(a[(offset+j)*4+3]!==1)throw Error('Missing vertex '+j);
+       offset+=skin.offsets.length-1;
+     }
+     buffer.unmap();
+     physical.push(checkPairs(data));
+     filtered.push(checkPairs(await sim.snapshot(true)));
+     rendered.push(checkPairs(a,true));
+   }
+ }
+ buffer.destroy();target.destroy();
+ const report=JSON.stringify({maxScale,candidates,physical,filtered,rendered});
+ if(!(maxScale>1&&!physical.some(Boolean)&&!filtered.some(Boolean)&&!rendered.some(Boolean)&&candidates>0))throw Error(report);
+ status.textContent='PASS '+report;
+}catch(e){status.textContent='FAIL '+e.message;console.error(e)}finally{sim?.destroy()}
+</script>

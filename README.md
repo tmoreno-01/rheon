@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.57 and Pressure Field v.40 use **Rheon WebGPU 0.34** for simulation, skinning and rendering. Ruffled v.54 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.58 and Pressure Field v.41 use **Rheon WebGPU 0.35** for simulation, skinning and rendering. Ruffled v.55 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.15.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -152,3 +152,11 @@ Super Squishy now yields more under moderate shear and regains support near rest
 The canvas renderer in Chain Reaction and Pressure Field measures opposing support points on the filtered cages. Each body stores up to six local separating planes. A smooth clamp on the final subdivision vertices keeps the rounded surfaces on their respective sides, with the shading normal following the flattened patch. The query starts before physical contact and adds no CPU readbacks. Deeply interlocking shapes fade back to the solver's triangle contacts. Multiple simultaneous planes and concave shapes can still intersect. This pass does not apply to Ruffled's external fur renderer.
 
 Run `tests/clearance.html` over localhost on a WebGPU browser. The diagnostic renders the two facing skins into separate depth maps along the squeeze axis. Negative separation indicates overlap in this fixture. The test requires all 25 samples to stay nonnegative and the mean clearance to stay below 0.004 world units. Pair it with `tests/contact-skin.html` for the front-view gap and `tests/loaded-corner.html?stress&tracking` for physical cage crossings.
+
+### 0.35 contact stability
+
+The renderer now ranks up to twelve neighbouring planes by clearance. Each vertex takes the most restrictive correction along its ray from the displayed centre. This prevents a correction for one neighbour from undoing an earlier correction when all planes contain the centre. Plane fitting is approximate for interlocking concavities and exceptionally dense clusters. Ruffled uses a separate eight-plane display constraint calculated from its interpolated coat cages.
+
+The strict contact mode uses hysteresis to switch between one and two substeps. The solver and the force API share the accepted substep duration, including the initial velocity seed. Contact damping acts on motion relative to mass-weighted translation, so a moving body can continue to travel through a collision.
+
+Run `tests/lobe.html` to sample the angled cross and offset sphere. A diagnostic pipeline captures the actual post-fold vertex positions in a float texture before projection. The test counts strict edge/triangle crossings on the physical, filtered and subdivided surfaces separately. This complements the facing depth test. Neither test proves that arbitrary contacts remain intersection-free between samples. No diagnostic readbacks run in the artworks.
