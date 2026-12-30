@@ -1,0 +1,55 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Mutual contact deformation</title>
+<h1>Mutual contact deformation</h1>
+<pre id="status">Running…</pre>
+<script type="module">
+import {materials} from "../src/rheon-materials.js";
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+const status=document.querySelector('#status');
+import {half,options,body,measure} from './contact-fixture.js';
+
+// Both gel cages approach the centre with the same speed. Their opposing
+// support planes allow an independent gap measurement throughout impact.
+// A third, unopposed body is the free-flight drag control.
+const speed=.22, objects=[body(-.098,0,speed,1),body(.098,0,-speed,1),body(-.45,.6,speed,1)];
+try{
+  const sim=await createRheonGPU(null,objects);
+  const history=[];
+  try{
+    for(let frame=0;frame<120;frame++){
+      const q=await sim.step({...options,...materials.extreme,flow:0,substeps:2,wx:2});
+      if(!q.every(Number.isFinite))throw Error('Nonfinite state');
+      const [a,b,free]=objects.map((obj,i)=>measure(q,i,obj));
+      history.push({a,b,free,gap:b.lo-a.hi});
+    }
+  }finally{sim.destroy()}
+  const max=(rows,f)=>Math.max(...rows.map(f));
+  // Measure how much compression occurs within 5% of a diameter.
+  // Peak strain alone can be misleading if it happens after separation.
+  const contact=history.filter(r=>r.gap<.05*2*half);
+  const closest=history.reduce((a,b)=>a.gap<b.gap?a:b);
+  const touch=history.indexOf(closest);
+  const end=history.at(-1);
+  const pair=['a','b'].map((key,i)=>{
+    const side=i?-1:1;
+    const peak=history.slice(0,45);
+    const squeeze=max(peak,r=>r[key].squeeze);
+    const peakAt=peak.findIndex(r=>r[key].squeeze===squeeze);
+    return {squeeze,dent:max(peak,r=>r[key].dent),peakAt,gapAtPeak:history[peakAt].gap,
+      closestSqueeze:closest[key].squeeze,closestBulge:closest[key].bulge,
+      loaded:max(contact,r=>r[key].squeeze),bulge:max(peak,r=>r[key].bulge),
+      residual:max(history.slice(-12),r=>Math.abs(r[key].squeeze)),
+      transfer:max(peak,r=>(r.free.v-side*r[key].v)/speed),
+      recoil:side*(closest[key].x-end[key].x)};
+  });
+  const gap=closest.gap;
+  const idle=max(history,r=>Math.abs(r.free.squeeze));
+  const asymmetry=max(history,r=>Math.abs(r.a.x+r.b.x));
+  const report=JSON.stringify({pair,touch,frames:contact.length,gap,finalGap:end.gap,idle,asymmetry,
+    samples:history.slice(3,16).map(r=>[r.a.squeeze,r.a.bulge,r.gap])},
+    (_,x)=>typeof x==='number'?+x.toFixed(5):x);
+  if(contact.length<8||gap<-.0002||end.gap<.01||idle>.002||asymmetry>.005||
+    pair.some(r=>r.squeeze<.025||r.loaded<.15||r.loaded<r.squeeze*.65||r.bulge<.08||r.transfer<.8||r.recoil<.01||r.residual>r.squeeze*.65))
+    throw Error(report);
+  status.textContent='PASS '+report;
+}catch(e){status.textContent='FAIL '+e.message;console.error(e)}
+</script>

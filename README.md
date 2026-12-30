@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.63 and Pressure Field v.46 use **Rheon WebGPU 0.40** for simulation, skinning and rendering. Ruffled v.60 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.64 and Pressure Field v.47 use **Rheon WebGPU 0.41** for simulation, skinning and rendering. Ruffled v.61 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -201,3 +201,15 @@ If the volume or contact guard shortens a growing step, the next inlet speed rel
 At maximum softness in Chain Reaction and Ruffled, the restoring forces toward the fitted shape drop by 32% and the edge correction by 22% at small to moderate strain. Automatic Pressure Field keeps support near rest and yields by up to 36% during deformation. With automatic pressure disabled it retains more support after a push. In that mode, switching on the inflation brush retains the 0.39 shear response to keep held contacts steady. The original support returns progressively from 21% through 45% local displacement relative to the scaled body radius. Chamber volume, inversion protection and the high-strain repair pass remain independent. This also applies to the externally driven cages in Ruffled.
 
 Run [release and re-grip](tests/loaded-corner.html?stress&tracking&both&regrip) for a 60 Hz simulation with two overlapping presses, a 25-frame lift and a second press in the same corner. It checks for shrinkage and renewed expansion, tracks motion separately from translation and tests accepted surface edges against neighbouring triangles. Compare measurements at the same simulation interval. The timing is prescribed and does not measure hardware frame rate.
+
+### 0.41 mutual compression
+
+The centre of a soft body can still move toward a neighbour while their contacting faces are nearly stationary. The pair solver now uses the velocity change produced by the accepted contact corrections when computing how much momentum to exchange. Both sides share the same normal and material response. Wall proximity and multiple supports reduce the contribution from any one face.
+
+For each touching cage the GPU compares the second moments of the current surface and the rotated rest surface at its current inflation. Projecting the difference along a contact normal estimates how far that axis has shortened. A bounded restoring impulse helps separate the bodies as the load comes off, even if two opposite forces cancel at the centre. This term fades during fast inflation. The calculation reuses the completed mesh checkpoint and adds no solver dispatch or CPU readback.
+
+- [Mutual contact](tests/mutual-contact.html) measures compression of both cages when their facing surfaces are within 5% of a diameter. A wobble after separation cannot pass on its own.
+- [Inflating pair](tests/inflating-pair.html) and [pressure brush](tests/inflating-pair.html?field) check axial compression, transverse expansion, clearance and release.
+- [Opposed load](tests/opposed-load.html) checks that a third cage between two approaching neighbours compresses with minimal centre drift and then releases on both sides.
+
+These controlled fixtures measure the simulation cage. Display subdivision, material and fur can change the silhouette.

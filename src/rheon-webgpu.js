@@ -1,4 +1,4 @@
-/* Rheon WebGPU 0.40 — experimental GPU-resident tetrahedral Jacobi solver.
+/* Rheon WebGPU 0.41 — experimental GPU-resident tetrahedral Jacobi solver.
    Positions, previous positions, body AABBs, elastic constraints, contact corrections
    and indexed surface rendering stay on the device. Canvas mode requires no readback. External renderers can consume one batched stream.
    Critical Mass uses WebGPU for both physics and display. */
@@ -1529,6 +1529,13 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
  }
  @compute @workgroup_size(64) fn degree(@builtin(global_invocation_id) id:vec3<u32>){
    let b=id.x;if(b>=nbodies()){return;}
+   // The guard has finished with the old centre. Reuse its slot for
+   // the velocity change that the accepted surface corrections produced.
+   let bounds=stats[b];
+   let extent=max(.001,length(bounds.high.xyz-bounds.low.xyz));
+   let gap=min(room()+bounds.low.xyz,room()-bounds.high.xyz);
+   let clearance=smoothstep(.06*extent,.20*extent,min(gap.x,min(gap.y,gap.z)));
+   normals[nverts()+b]=vec4<f32>(meanVelocity(b),clearance);
    // Use growth that survived contact recovery, never the pump request.
    // Feed a restricted stroke back into the inlet. A rejected pose
    // must not keep winding up the next push. Release smoothly, using
@@ -1546,11 +1553,32 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    for(var j=0u;j<nbodies();j++){
      count+=smoothstep(0.,640.,length(patchVector(b,j)));
    }
+   // Measure shortening in the rotating material frame. The guard
+   // has consumed the checkpoint, so reuse two slots per cage.
+   let h=bh(b);
+   var diag=vec3<f32>(0.);var off=vec3<f32>(0.);var weight=0.;
+   if(count>0.){
+     for(var k=0u;k<m[h+1u];k++){
+       let i=m[h]+k;if(m[8u*i+3u]==0u){continue;}
+       let r=materialRest(i,b,bounds.center.w)*bounds.center.w;
+       let fit=bounds.rot0.xyz*r.x+bounds.rot1.xyz*r.y+bounds.rot2.xyz*r.z;
+       let q=src[i].xyz-bounds.center.xyz;
+       diag+=fit*fit-q*q;
+       off+=fit*fit.yzx-q*q.yzx;
+       weight+=length(fit);
+     }
+   }
+   normals[m[h]]=vec4<f32>(diag/max(1e-6,weight),0.);
+   normals[m[h]+1u]=vec4<f32>(off/max(1e-6,weight),0.);
    // Rapid cursor inflation can move the support patch to another
    // face on successive steps. Let its damping decay over 45 ms.
    let slot=transport(b)+2u;
    let hold=select(normals[slot].w*exp(-dt()*22.),0.,driven()||u.v[48].x>.5);
    normals[slot].w=max(count,hold);
+ }
+ fn shortening(b:u32,n:vec3<f32>)->f32{
+   let i=m[bh(b)];
+   return max(0.,dot(n*n,normals[i].xyz)+2.*dot(n*n.yzx,normals[i+1u].xyz));
  }
  fn exchange(b:u32,phase:u32){
    if(b>=nbodies()){return;}
@@ -1568,13 +1596,31 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      let rel=dot(dv,n);
      let closing=max(0.,-dot(start.xyz-peer.xyz,n));
      let restitution=min(.85,u.v[27].y+(.56-.14*floppy())*u.v[27].z);
-     let targetSpeed=closing*restitution*smoothstep(.008,.085,closing)
+     let separating=closing*restitution*smoothstep(.008,.085,closing)
                    +min(.48,(start.w+peer.w)*(.40+.47*u.v[25].w));
+     // The centres can keep approaching while the shared face is
+     // already at rest. Transfer only the impulse the cages can carry,
+     // transitioning to restitution as relative closing speed vanishes.
+     let a=normals[nverts()+b];
+     let z=normals[nverts()+other];
+     let projected=dot((a.xyz-start.xyz)-(z.xyz-peer.xyz),n);
+     // A plane can carry some of the load. Do not send its reaction
+     // back as a second impact. Opposed faces share the available yield.
+     let degreeMax=max(1.,max(normals[transport(b)+2u].w,normals[transport(other)+2u].w));
+     let soft=(.27*compliance()+.66*u.v[52].z)*min(a.w,z.w)*inverseSqrt(degreeMax);
+     let elastic=dot(start.xyz-peer.xyz,n)+clamp(projected,0.,.45)*.66;
+     // Opposing loads can cancel in centre velocity even as the cage
+     // flattens. Return the stored strain through the same pair normal.
+     let strain=shortening(b,n)+shortening(other,n);
+     // During inflation the inlet is already doing work. Recover
+     // the stored squeeze progressively as the pump levels off.
+     let rested=1.-smoothstep(.002,.035,start.w+peer.w);
+     let rebound=min(.16,dt()*400.*strain)*rested;
+     let targetSpeed=mix(separating,elastic+rebound,soft);
      let normalStep=max(0.,targetSpeed-rel);
      let tangent=dv-rel*n;
      let impulse=n*normalStep-cap(tangent,u.v[24].x*normalStep);
      let m2=bodyMass(other);
-     let degreeMax=max(1.,max(normals[transport(b)+2u].w,normals[transport(other)+2u].w));
      change+=impulse*(m2/(mass+m2))*smoothstep(0.,640.,magnitude)/degreeMax;
    }
    let relaxation=mix(.88,.75,floppy());
@@ -1587,7 +1633,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
  @compute @workgroup_size(64) fn transferEnd(@builtin(global_invocation_id) id:vec3<u32>){exchange(id.x,1u);}
  @compute @workgroup_size(64) fn momentum(@builtin(global_invocation_id) id:vec3<u32>){
    let b=id.x;if(b>=nbodies()){return;}
-   let h=bh(b);let measured=meanVelocity(b);
+   let h=bh(b);let measured=normals[nverts()+b].xyz;
    let next=normals[transport(b)+2u].xyz;
    let wall=normals[motionSlot(b)+1u];
    var delta=next-measured;
