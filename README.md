@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.62 and Pressure Field v.45 use **Rheon WebGPU 0.39** for simulation, skinning and rendering. Ruffled v.59 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.63 and Pressure Field v.46 use **Rheon WebGPU 0.40** for simulation, skinning and rendering. Ruffled v.60 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -193,3 +193,11 @@ During contact, the GPU fits angular displacement about the mass centre. The dam
 Run `tests/inflation-flow.html` for a held gesture, a pressure brush and a release followed by an early second press. The reversal test checks the sign of the flow in both directions and the peak rate of change of log-radius velocity under uneven frame intervals.
 
 Run `tests/loaded-corner.html?stress&tracking&both` to combine displacement and inflation against a confined cluster. The display filter keeps a minimum memory of 0.43 at slow frame rates to reduce alternating pose noise. The physical state remains independent of this filter.
+
+### 0.40 loaded inflation and soft shear
+
+If the volume or contact guard shortens a growing step, the next inlet speed relaxes toward the accepted log-radius rate over 42 ms. This happens in the existing contact pass without a readback. Free growth and exhaust keep their own response.
+
+At maximum softness in Chain Reaction and Ruffled, the restoring forces toward the fitted shape drop by 32% and the edge correction by 22% at small to moderate strain. Automatic Pressure Field keeps support near rest and yields by up to 36% during deformation. With automatic pressure disabled it retains more support after a push. In that mode, switching on the inflation brush retains the 0.39 shear response to keep held contacts steady. The original support returns progressively from 21% through 45% local displacement relative to the scaled body radius. Chamber volume, inversion protection and the high-strain repair pass remain independent. This also applies to the externally driven cages in Ruffled.
+
+Run [release and re-grip](tests/loaded-corner.html?stress&tracking&both&regrip) for a 60 Hz simulation with two overlapping presses, a 25-frame lift and a second press in the same corner. It checks for shrinkage and renewed expansion, tracks motion separately from translation and tests accepted surface edges against neighbouring triangles. Compare measurements at the same simulation interval. The timing is prescribed and does not measure hardware frame rate.

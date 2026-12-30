@@ -1,4 +1,4 @@
-/* Rheon WebGPU 0.39 — experimental GPU-resident tetrahedral Jacobi solver.
+/* Rheon WebGPU 0.40 — experimental GPU-resident tetrahedral Jacobi solver.
    Positions, previous positions, body AABBs, elastic constraints, contact corrections
    and indexed surface rendering stay on the device. Canvas mode requires no readback. External renderers can consume one batched stream.
    Critical Mass uses WebGPU for both physics and display. */
@@ -272,7 +272,12 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      // time with the valve so slow settings do not add oscillation.
      let conductance=.48+1.04*select(u.v[52].y,u.v[52].x,err>0.);
      response*=conductance;
-     let command=conductance*limit*tanh(gain*err/max(.001,limit));
+     // The available wall stroke is shared by all loaded faces.
+     // Ease the inlet at high flow in clusters. Keep the low-flow
+     // slope, target pressure and exhaust unchanged.
+     let crowd=smoothstep(.9,2.8,normals[transport(b)+2u].w);
+     let stroke=limit*(1.-select(0.,.32*crowd,err>0.&&u.v[48].x>1.5));
+     let command=conductance*stroke*tanh(gain*err/max(.001,stroke));
      let vent=.15+.85*smoothstep(.05,.24,1.-charge);
      let desired=select(command*select(vent,inlet,linger>0.),command,isField);
      let turn=1.-exp(-response*dt());
@@ -435,6 +440,19 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
  @compute @workgroup_size(64) fn drive(@builtin(global_invocation_id) id:vec3<u32>){if(id.x<nbodies()){measureBody(id.x,true,false);}}
  @compute @workgroup_size(64) fn measure(@builtin(global_invocation_id) id:vec3<u32>){if(id.x<nbodies()){measureBody(id.x,false,true);}}
  @compute @workgroup_size(64) fn boundsOnly(@builtin(global_invocation_id) id:vec3<u32>){if(id.x<nbodies()){measureBody(id.x,false,false);}}
+ // Free shear gives the softest gels a longer elastic response.
+ // Repeated inflation supplies its own energy. Hold the small-strain
+ // stiffness there until a face is actually loaded. Both reach the
+ // original safety stiffness at 45% displacement relative to radius.
+ fn shearFlex(strain:f32)->f32{
+   let softness=u.v[52].z;
+   let preload=smoothstep(.6,1.,softness)*smoothstep(.018,.115,strain);
+   // With the pump disabled there is less restoring pressure.
+   // Preserve more shear support for recovery after a gesture.
+   let passive=select(softness,select(.42,0.,u.v[28].z>.5)*softness,u.v[48].x>.5);
+   return select(passive,preload,u.v[48].x>1.5)*(1.-smoothstep(.21,.45,strain));
+ }
+ fn shearReduction()->f32{return select(.32,.36,u.v[48].x>1.5);}
  @compute @workgroup_size(64) fn predict(@builtin(global_invocation_id) id:vec3<u32>){
    let i=id.x;if(i>=nverts()){return;}let p=src[i];let b=m[i*8u];let c=stats[b].center.xyz;
    normals[incident(i)]=vec4<f32>(p.xyz-prev[i].xyz,0.);
@@ -454,7 +472,8 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    // Let it recover the shape without a second kick near the rest pose.
    let yieldStrength=select(.86+.067*smoothstep(.08,.34,distortion),.927,u.v[48].x>1.5);
    let support=1.-u.v[52].z*select(yieldStrength*(1.-smoothstep(.51,.84,distortion)),.84*(1.-smoothstep(.43,.74,distortion)),driven());
-   let springMove=offsetFromRest*k*compliance()*support;
+   let flex=shearFlex(distortion);
+   let springMove=offsetFromRest*k*compliance()*support*(1.-shearReduction()*flex);
    if(driven()){
      let accel=normals[nverts()+nbodies()+i].xyz;
      let old=(p.xyz-prev[i].xyz+dst[i].xyz)*u.v[47].z;
@@ -605,7 +624,8 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    // Restore support gradually in overstretched areas only. A shortened
    // step on one lobe must not snap the entire body toward its rest pose.
    let repair=smoothstep(.52,.94,strain)*.014;
-   let memory=cap(residual*(max(.20*keep,flop*min(.16,spring))*(1.-(.62+.18*smoothstep(.10,.36,strain))*yieldFactor)+repair),extent*.055);
+   let flex=shearFlex(strain);
+   let memory=cap(residual*(max(.20*keep,flop*min(.16,spring))*(1.-shearReduction()*flex)*(1.-(.62+.18*smoothstep(.10,.36,strain))*yieldFactor)+repair),extent*.055);
    var pressure=vec3<f32>(0.);var spreadLoad=vec3<f32>(0.);
    if(flop>.001&&m[h+3u]!=0u){
      let load=contactLoad(i);
@@ -616,7 +636,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      pressure-=normal*min(0.,dot(pressure,normal))*.92;
      spreadLoad=cap(patchLoad/max(1.,nc)*((.30+.34*u.v[51].w+.70*u.v[25].w)*flop),extent*.036);
    }
-   let localCap=clamp(length(b.high.xyz-b.low.xyz)*.065,.0003,.012);let displacement=cap(edge/max(ne,1.)*(.98-.884*yieldFactor)+tet/max(nt,1.)*(1.15-.92*yieldFactor)+inversion/max(ni,1.)*1.30+rounding+memory+pressure+spreadLoad,localCap);
+   let localCap=clamp(length(b.high.xyz-b.low.xyz)*.065,.0003,.012);let displacement=cap(edge/max(ne,1.)*(.98-.884*yieldFactor)*(1.-.22*flex)+tet/max(nt,1.)*(1.15-.92*yieldFactor)+inversion/max(ni,1.)*1.30+rounding+memory+pressure+spreadLoad,localCap);
    dst[i]=vec4<f32>(clamp(p.xyz+displacement,-room(),room()),p.w);
  }
  // Exact closest point and barycentric weights for a nondegenerate triangle.
@@ -1510,6 +1530,16 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
  @compute @workgroup_size(64) fn degree(@builtin(global_invocation_id) id:vec3<u32>){
    let b=id.x;if(b>=nbodies()){return;}
    // Use growth that survived contact recovery, never the pump request.
+   // Feed a restricted stroke back into the inlet. A rejected pose
+   // must not keep winding up the next push. Release smoothly, using
+   // the accepted change in log radius in the pump's own units.
+   if(!driven()&&stats[b].rot2.w<1.){
+     let flow=normals[history(b)].x;
+     if(flow>0.){
+       let actual=log(max(.08,stats[b].center.w)/max(.08,stats[b].rot1.w))/dt();
+       normals[history(b)].x=mix(flow,clamp(actual,0.,flow),1.-exp(-24.*dt()));
+     }
+   }
    let size=bitcast<f32>(m[8u*m[bh(b)]+7u]);
    normals[transport(b)].w=clamp((stats[b].center.w-stats[b].rot1.w)*size/dt(),0.,.65);
    var count=0.;
