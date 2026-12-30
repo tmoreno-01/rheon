@@ -10,7 +10,8 @@ import {cage} from '../examples/cages.js';
 const status=document.getElementById('status');
 const params=new URLSearchParams(location.search);
 async function run(key){
- const radius=.073, speed=.144;
+ const slow=params.has('slow');
+ const radius=.073, speed=slow ? .068 : .144;
  const reference=cage(6,radius,[0,0,0],0,1,false);
  const span=d=>{const a=reference.positions.filter((_,k)=>k%3===d);return Math.max(...a)-Math.min(...a)};
  const width=span(0),height=span(1);
@@ -27,7 +28,7 @@ async function run(key){
  let crossings=0,candidates=0;
  const n=objects[0].shell.n;
  try{
-  for(let t=0;t<60;t++){
+  for(let t=0;t<(slow?96:60);t++){
     const q=await sim.step(opts);
     if(!q.every(Number.isFinite))throw Error('Invalid state');
     const test=checkPairs(objects,q);
@@ -46,7 +47,7 @@ async function run(key){
       bulge=Math.max(bulge,(bounds(0,1).span+bounds(1,1).span)/(2*height));
     }
     impact=Math.max(impact,load);
-    if(t>=50)tail=Math.max(tail,Math.abs(load));
+    if(t>=(slow?85:50))tail=Math.max(tail,Math.abs(load));
   }
  }finally{sim.destroy()}
  return {key,n,crossings,candidates,squeeze:contact?squeeze:0,bulge:bulge-1,impact,contact,closest,finalGap,tail};
@@ -62,6 +63,8 @@ try{
  if(results.some(r=>r.crossings||r.contact<6||!(r.squeeze>=floors[r.key])||!(r.bulge>0)))
    throw Error(JSON.stringify(results));
  const extreme=results.find(r=>r.key==='extreme');
+ if(extreme&&params.has('slow')&&(extreme.squeeze<.21||extreme.bulge<.15||extreme.tail>.15))
+   throw Error('Insufficient slow compression or recovery');
  if(extreme&&results.some(r=>r!==extreme&&r.squeeze>=extreme.squeeze))throw Error('Super squishy must yield the most');
  status.textContent='PASS '+JSON.stringify(results);
 }catch(e){status.textContent='FAIL '+e.message;console.error(e)}

@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.66 and Pressure Field v.49 use **Rheon WebGPU 0.43** for simulation, skinning and rendering. Ruffled v.63 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.67 and Pressure Field v.50 use **Rheon WebGPU 0.44** for simulation, skinning and rendering. Ruffled v.64 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -237,3 +237,12 @@ The GPU tracks the direction and share of each normal impulse during both veloci
 Compliant presets now have more travel at low strain. The return impulse increases with measured shortening relative to the smaller body, with a speed cap to limit rebound. The change uses two more entries in the existing per-cage checkpoint after contact validation. No new dispatches, storage buffers or readbacks are required.
 
 [Unequal shape contact](tests/mixed-contact.html) drives a rounded cube into a lighter, offset oval. It checks the projected compression and lateral expansion of both cages during contact, travel, separation, residual width error and edge-triangle crossings. As with the equal-cube fixture, these are measurements of the cages in a controlled scene. Rotation can affect projected widths.
+
+### 0.44 first touch and slow compression
+
+Direct pointer samples follow a shorter path through the input and display filters. Camera observations keep their own smoothing. On contact, an initial push accelerates the centre of mass until it catches up with the sweep. The pump builds flow faster where there is room to expand. The fixed chamber budget, maximum step size and automatic pressure cycle still apply.
+
+Super Squishy allows more travel on a gradual squeeze. The extra travel fades under fast impact, high pump rates and multiple supports. Slow contacts distribute some compression laterally, with a smaller effect for unequal masses. The GPU reuses the per-body centre gesture across vertices and reuses the neighbour buffer for a conservative lighting search once physics is finished.
+
+- [First touch](tests/first-touch.html) measures the displayed cage under a 60 Hz pointer sweep with no ambient motion. It records the step at which width or centre displacement first changes by 1% of the starting width. This is a simulation response measurement and excludes input hardware, GPU queue time and display scanout.
+- [Slow squeeze](tests/preset-contact.html?keys=extreme&slow) checks Super Squishy at under half of the usual impact speed, including sideways spread, residual width error and triangle crossings.
