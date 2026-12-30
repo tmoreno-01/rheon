@@ -16,7 +16,11 @@ const options={dt:1/60,time:0,wx:1,wy:.5,wz:.5,packing:1,idle:.5,pressure:1,rate
 let engine;
 try {
  const results=[];
- for(const brush of [false,true]){
+ // Lift during expansion and touch again during exhaust. A reversal
+ // must decelerate through zero, including at uneven step lengths.
+ for(const scenario of ['held','brush','reverse']){
+   const brush=scenario==='brush', reverse=scenario==='reverse';
+   let reversal=0,vent=0,refill=0;
    const errors=[];
    engine=await createRheonGPU(canvas,[shell(0)],e=>errors.push(e),true);
    engine.resize(100,50);
@@ -24,7 +28,7 @@ try {
    for(let i=0;i<105;i++){
      const dt=[.012,.020,.016,.018][i%4];
      const field=brush?{enabled:false,inflate:true,clock:time,frequency:1,collapse:1,seed:123}:null;
-     const on=i>=40&&i<74&&i!==45&&i!==46;
+     const on=i>=40&&i<74&&i!==45&&i!==46&&(!reverse||i<54||i>=66);
      const points=on?[{x,z,key:'hand',r:1}]:[];
      if(!engine.frame({...options,dt,time,field,strict:false,movement:0,strength:.01},points))throw Error('Busy');
      const a=await engine.snapshot();x=a[16]/.06;z=a[17]/.06;
@@ -33,13 +37,18 @@ try {
      if(i===39)start=radius;
      if(i>=40&&i<54)peakAcceleration=Math.max(peakAcceleration,Math.abs(speed-velocity)/dt);
      if(i===45||i===46)minCarry=Math.min(minCarry,speed/Math.max(.001,velocity));
+     if(reverse&&i>=54&&i<=70){
+       reversal=Math.max(reversal,Math.abs(speed-velocity)/dt);
+       if(i===65)vent=speed;
+       if(i===70)refill=speed;
+     }
      if(i===73)final=radius;
      velocity=speed;last=radius;time+=dt;
    }
    engine.destroy();engine=null;
-   results.push({brush,start,final,last,peakAcceleration,minCarry});
+   results.push({scenario,brush,start,final,last,peakAcceleration,minCarry,reversal,vent,refill});
  }
- if(results.some(r=>r.final<1.15||r.last>=r.final-.1||r.peakAcceleration>(r.brush?240:85)||r.minCarry<.46))throw Error(JSON.stringify(results));
+ if(results.some(r=>(r.scenario==='reverse'?(r.reversal>85||r.vent>=0||r.refill<=0):r.final<1.15)||r.last>=r.final-.1||r.peakAcceleration>(r.brush?240:85)||r.minCarry<.46))throw Error(JSON.stringify(results));
  status.textContent='PASS '+JSON.stringify(results);
 }catch(e){status.textContent='FAIL '+e.message}finally{engine?.destroy()}
 </script>

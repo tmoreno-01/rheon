@@ -12,7 +12,7 @@ import {cage} from '../examples/cages.js';
 try{
  const stress=new URLSearchParams(location.search).has('stress');
  const cfg={...materials.extreme,wx:.54,wy:.25,wz:.089,dt:.022,packing:1.12,idle:.30,
- rate:1.75,movement:1.05,mode:'inflate',pressure:5,strength:1.2,reach:3.6,iterations:4,transfer:.65,relaxation:.85,glob:.40,rounding:.55};
+ rate:1.75,movement:1.05,mode:new URLSearchParams(location.search).has('both')?'both':'inflate',pressure:5,strength:1.2,reach:3.6,iterations:4,transfer:.65,relaxation:.85,glob:.40,rounding:.55};
  if(stress)Object.assign(cfg,{packing:1.2,reach:5,pressure:6,rate:2,strength:2});
  const objects=[[10,-.37,.1,.107],[10,.48,-.19,.145],[0,.373,-.19,.13],[3,.37,-.083,.134],[0,.48,-.076,.13]].map(([kind,x,y,r],i)=>{
    const d=cage(kind,r,[x,y,0],i*.21,i,false);

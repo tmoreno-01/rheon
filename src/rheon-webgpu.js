@@ -1,4 +1,4 @@
-/* Rheon WebGPU 0.38 — experimental GPU-resident tetrahedral Jacobi solver.
+/* Rheon WebGPU 0.39 — experimental GPU-resident tetrahedral Jacobi solver.
    Positions, previous positions, body AABBs, elastic constraints, contact corrections
    and indexed surface rendering stay on the device. Canvas mode requires no readback. External renderers can consume one batched stream.
    Critical Mass uses WebGPU for both physics and display. */
@@ -235,15 +235,13 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      charge=select(select(charge*exp(-dt()*fade),1.,q>.5),q,isField);
      let idleScale=.32+u.v[2].y*.185;
      let full=clamp((1.16+.18*u.v[2].z)*u.v[2].x,1.15,2.55);
-     var goal=mix(idleScale,full*stats[b].escape.x,charge);
-     // A missed camera sample should not brake an expanding cage.
+     // Keep two 60 Hz camera misses, then close the inlet continuously.
+     // The size of the body must not become its own moving pressure target.
      let memory=normals[valve(b)];
      let linger=select(max(0.,memory.y-dt()),.085,q>.5);
-     if(!isField&&linger>0.){goal=max(scale,full*stats[b].escape.x);}
-     else if(scale>idleScale){
-       goal=mix(idleScale,scale,smoothstep(.80,.96,charge));
-     }
-     if(isField){goal=q;}
+     let inlet=smoothstep(0.,.050,linger);
+     let ceiling=max(scale,full*stats[b].escape.x);
+     let goal=select(select(idleScale,ceiling,linger>0.),q,isField);
      let oldScale=scale;stats[b].rot1.w=oldScale;
      // Throttle growth in a jam. Unloading still works at full speed.
      let restVol=stats[b].pressure.w*scale*scale*scale;
@@ -274,16 +272,28 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      // time with the valve so slow settings do not add oscillation.
      let conductance=.48+1.04*select(u.v[52].y,u.v[52].x,err>0.);
      response*=conductance;
-     let desired=conductance*limit*tanh(gain*err/max(.001,limit));
+     let command=conductance*limit*tanh(gain*err/max(.001,limit));
+     let vent=.15+.85*smoothstep(.05,.24,1.-charge);
+     let desired=select(command*select(vent,inlet,linger>0.),command,isField);
      let turn=1.-exp(-response*dt());
-     let initial=select(0.,h0.x,h0.x*err>0.);
+     // Do not erase stored inlet momentum on an input reversal. Only
+     // Chain Reaction vents through this transition. Retain autonomous
+     // timing for the independent Pressure Field animation.
+     let initial=select(h0.x,0.,isField&&h0.x*err<=0.);
      let rate=mix(initial,desired,turn);
      let integral=desired*dt()+(initial-desired)*turn/response;
      let capStep=select(.057,.115,isField);
-     let growth=sign(err)*min(abs(err),min(capStep,abs(integral)));
+     let toward=sign(err)*min(abs(err),min(capStep,abs(integral)));
+     let coast=clamp(integral,log(min(1.,idleScale/oldScale)),log(ceiling/oldScale));
+     let growth=select(toward,coast,!isField&&integral*err<=0.);
      scale=oldScale*exp(growth);
-     normals[history(b)]=vec4<f32>(rate,drag,h0.zw);
-     normals[valve(b)]=vec4<f32>(memory.x,linger,free,0.);
+     let saturated=abs(growth-integral)>1e-6;
+     let saved=select(rate,growth/dt(),!isField&&saturated);
+     normals[history(b)]=vec4<f32>(saved,drag,h0.zw);
+     // Radial inertia responds to a change in pump speed. Sustained
+     // flow and resting bodies receive no extra impulse.
+     let lag=clamp(initial-saved,-.9,.9)*dt();
+     normals[valve(b)]=vec4<f32>(memory.x,linger,free,lag);
      ratio=scale/max(.08,oldScale);
    }
    if(fit){
@@ -535,7 +545,8 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let follow=select(0.,(.22+.24*floppy())*(1.+.72*wind),u.v[48].x>.5&&body.center.w<body.rot1.w);
    prev[i]=vec4<f32>(grown-cap(contraction*follow,.68*radius*dt()),p.w);
    driveForce.y-=u.v[46].z;
-   let step=velocity+springMove+driveForce*dt()*dt();
+   let radialLag=select(normals[valve(b)].w*.32*u.v[52].z,0.,u.v[48].x>.5);
+   let step=velocity+springMove+driveForce*dt()*dt()+offset*radialLag;
    dst[i]=vec4<f32>(projectRoom(b,grown+step,step),p.w);
  }
  // The preceding contact pass left its bilateral displacements in corr.
@@ -965,7 +976,10 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    if(ready && u.v[46].w==0.){return;}
    let first=8u*nverts()+17u*nbodies()+i;
    let last=select(current,normals[a],ready);
-   let memory=min(.56,exp(-u.v[46].w*select(50.,32.,u.v[48].x>1.5)));
+   // Keep at least the 60 Hz rejection of alternating samples when
+   // a busy GPU stretches the frame interval. Preserve the same phase
+   // for every body, independent of which faces touch this frame.
+   let memory=clamp(exp(-u.v[46].w*select(50.,32.,u.v[48].x>1.5)),.43,.56);
    let stage=mix(.5*(current+last),select(current,normals[first],ready),memory);
    let value=mix(stage,select(current,normals[b],ready),memory);
    normals[first]=stage;
@@ -1547,10 +1561,24 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let next=normals[transport(b)+2u].xyz;
    let wall=normals[motionSlot(b)+1u];
    var delta=next-measured;
-   for(var d=0u;d<2u;d++){
-     if(atomicLoad(&corr[wallIndex(b,d)])!=0||abs(wall[d])+abs(wall[d+2u])>1e-7){delta[d]=0.;}
+   // Cyclic pressure must be able to pull a shape away from its
+   // support even while the previous compression is unloading.
+   let cyclic=u.v[48].x>1.5;
+   if(cyclic){
+     for(var d=0u;d<2u;d++){
+       // Preserve separation and rolling along a wall. Friction on the
+       // tangent is not evidence of a second wall blocking that axis.
+       let code=atomicLoad(&corr[wallIndex(b,d)]);
+       let side=select(sign(wall[d+2u]),select(-1.,1.,code==2),code!=0);
+       if(code==3||side*delta[d]>0.){delta[d]=0.;}
+     }
+     if((delta.z<0.&&stats[b].low.z<=-room().z+.00001)||(delta.z>0.&&stats[b].high.z>=room().z-.00001)){delta.z=0.;}
+   }else{
+     for(var d=0u;d<2u;d++){
+       if(atomicLoad(&corr[wallIndex(b,d)])!=0||abs(wall[d])+abs(wall[d+2u])>1e-7){delta[d]=0.;}
+     }
+     if(stats[b].low.z<=-room().z+.00001||stats[b].high.z>=room().z-.00001){delta.z=0.;}
    }
-   if(stats[b].low.z<=-room().z+.00001||stats[b].high.z>=room().z-.00001){delta.z=0.;}
    let adjust=cap(delta,2.5)*dt();
    // The pressure actuator supplies only the prescribed growth. Dissipate
    // residual contact energy in the material frame, not its centre travel.
@@ -1565,18 +1593,39 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let axis=kick*inverseSqrt(max(1e-10,dot(kick,kick)));
    let span=max(.003,dot(abs(axis),stats[b].high.xyz-stats[b].low.xyz));
    let hit=cap(kick,span*1.5)*dt()*(.40+.42*u.v[52].z*select(1.,0.,u.v[48].x>.5)*smoothstep(.22,1.4,length(kick)/span))*compliance()*smoothstep(.005,.08,length(kick)/span);
-   var centre=0.;var mass=0.;
-   if(dot(hit,hit)>0.){
+   // Fit the angular displacement about the mass centre in one
+   // reduction. The covariance is centred before inversion. Only the
+   // residual strain velocity should be damped during a rolling contact.
+   let origin=stats[b].center.xyz;
+   var mean=vec3<f32>(0.);var mass=0.;
+   var diag=vec3<f32>(0.);var off=vec3<f32>(0.);var spin=vec3<f32>(0.);
+   var rotation=vec3<f32>(0.);
+   // A fixed-pressure field already preserves the fitted angular step
+   // in prediction. It has no extra decay from the automatic cycle.
+   let rolling=cyclic||u.v[48].x<.5;
+   if((rolling&&contactDrag>0.)||dot(hit,hit)>0.){
      for(var j=0u;j<m[h+1u];j++){
-       let q=src[m[h]+j];if(q.w<=0.){continue;}
-       centre+=dot(q.xyz,axis)/q.w;mass+=1./q.w;
+       let i=m[h]+j;let q=src[i];if(q.w<=0.){continue;}
+       let r=q.xyz-origin;let weight=1./q.w;
+       mean+=r*weight;mass+=weight;
+       diag+=(vec3<f32>(dot(r,r))-r*r)*weight;off-=r.xyz*r.yzx*weight;
+       spin+=cross(r,q.xyz-prev[i].xyz-measured*dt())*weight;
      }
-     centre/=max(mass,1e-10);
+     mean/=max(mass,1e-10);
+     diag-=(vec3<f32>(dot(mean,mean))-mean*mean)*mass;off+=mean.xyz*mean.yzx*mass;
+     diag+=vec3<f32>(max(1e-10,.004*(diag.x+diag.y+diag.z)));
+     let x=vec3<f32>(diag.x,off.x,off.z);
+     let y=vec3<f32>(off.x,diag.y,off.y);
+     let z=vec3<f32>(off.z,off.y,diag.z);
+     let inv=mat3x3<f32>(cross(y,z),cross(z,x),cross(x,y));
+     if(rolling){rotation=cap(inv*spin/max(1e-24,dot(x,inv[0])),6.*dt());}
    }
+   let centre=dot(origin+mean,axis);
    for(var j=0u;j<m[h+1u];j++){
      let i=m[h]+j;
      let residual=src[i].xyz-prev[i].xyz-measured*dt();
-     prev[i]=vec4<f32>(prev[i].xyz+contactDrag*residual-adjust+hit*((dot(src[i].xyz,axis)-centre)/span),prev[i].w);
+     let deformation=residual-cross(rotation,src[i].xyz-origin-mean)*select(.9-.60*cluster,1.,cyclic);
+     prev[i]=vec4<f32>(prev[i].xyz+contactDrag*deformation-adjust+hit*((dot(src[i].xyz,axis)-centre)/span),prev[i].w);
    }
  }
  @compute @workgroup_size(64) fn transmit(@builtin(global_invocation_id) id:vec3<u32>){

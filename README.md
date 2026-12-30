@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.61 and Pressure Field v.44 use **Rheon WebGPU 0.38** for simulation, skinning and rendering. Ruffled v.58 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.62 and Pressure Field v.45 use **Rheon WebGPU 0.39** for simulation, skinning and rendering. Ruffled v.59 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -182,3 +182,14 @@ Steering and flow resistance now act uniformly across the body. The solver store
 The built-in renderer filters the midpoint of successive accepted poses in two stages with the same coefficients for every vertex and the centre. This adds about two frames of delay at 60 Hz, up to three for automatic pressure. It is separate from the physical state and the external Ruffled renderer.
 
 Run `tests/flight.html` and `tests/flight.html?cross` to measure edge strain while the body travels under ambient steering. The motion audit also reports RMS retraced displacement per sample for the physical and display cages. Compare these results at the same frame interval. Slow changes of direction can contribute to this measure.
+
+
+### 0.39 pressure reversal and rolling
+
+In Chain Reaction, the inlet tapers over the last 50 ms of the tracking grace period. The exhaust opens progressively after a release and the flow integrator carries signed velocity through a change of target. A change in pump speed applies a bounded radial load to Super Squishy. No periodic force is added. Pressure Field retains its own autonomous clock and flow envelope.
+
+During contact, the GPU fits angular displacement about the mass centre. The damping pass subtracts part of that rigid rotation from the deformation velocity. A cluster retains more damping than a single glancing contact. In automatic Pressure Field cycles, a wall blocks outward impulses while allowing a separating impulse.
+
+Run `tests/inflation-flow.html` for a held gesture, a pressure brush and a release followed by an early second press. The reversal test checks the sign of the flow in both directions and the peak rate of change of log-radius velocity under uneven frame intervals.
+
+Run `tests/loaded-corner.html?stress&tracking&both` to combine displacement and inflation against a confined cluster. The display filter keeps a minimum memory of 0.43 at slow frame rates to reduce alternating pose noise. The physical state remains independent of this filter.
