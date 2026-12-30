@@ -1,0 +1,82 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Pointer hold and release</title>
+<pre id="status">Running…</pre><canvas width="480" height="240"></canvas>
+<script type="module">
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+import {materials} from '../src/rheon-materials.js';
+import {cage} from '../examples/cages.js';
+import {motionAudit} from './motion-audit.js';
+const status=document.querySelector('#status'),audit=motionAudit();
+const params=new URLSearchParams(location.search),field=params.has('field');
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('webgpu');
+let device,sim,buffer;
+const configure=ctx.configure.bind(ctx);
+ctx.configure=cfg=>{
+ device=cfg.device;
+ configure({...cfg,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
+};
+try{
+ const dt=1/60;
+ const cfg={...materials.extreme,dt,wx:.32,wy:.16,wz:.096,packing:1.12,idle:.30,
+   rate:1,movement:0,mode:field?'press':'both',pressure:field?1.05:4,strength:field?1.65:1.2,
+   reach:field?2.65:3.6,iterations:4,transfer:.65,relaxation:.85,glob:.40,rounding:.55};
+ const objects=[[10,-.097,0,.106],[6,.077,.015,.102],[3,.202,-.058,.075]].map(([kind,x,y,r],i)=>{
+   const d=cage(kind,r,[x,y,0],i*.21,i,false);
+   const shell=Rheon.configureInflation(Rheon.createBody(d.positions,d.tetrahedra,d.surface),
+     {scale:field?.72:.3755,structure:i?.72:1});
+   return {shell,color:[.94,.6,.27],skin:Rheon.buildSkin(d.surface,shell.n,2,.9)};
+ });
+ sim=await createRheonGPU(canvas,objects,console.error,true);sim.resize(480,240);
+ const pitch=Math.ceil(canvas.width/64)*256;
+ buffer=device.createBuffer({size:pitch*canvas.height,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+ let reversals=0,turns=0,samples=0,areaChange=0,previous,prevDelta,peak=0,blocked=0,first=0;
+ let last=[],lastVel=[],valve=0;
+ const start=performance.now();
+ for(let t=0;t<132;t++){
+   // Press, sweep across the first face, hold against two neighbours, release.
+   const points=t<6||t>=110?[]:[{key:'pointer-1',x:Math.min(0,-2.4+.16*(t-6)),z:0}];
+   if(!sim.frame({...cfg,field:field?{enabled:false,inflate:true}:null,time:t*dt},points))throw Error('busy');
+   const enc=device.createCommandEncoder();
+   enc.copyTextureToBuffer({texture:ctx.getCurrentTexture()},{buffer,bytesPerRow:pitch},[canvas.width,canvas.height]);
+   device.queue.submit([enc.finish()]);
+   const a=await sim.snapshot();
+   if(!a.every(Number.isFinite))throw Error('Invalid pose');
+   if(t>=22)await audit.sample(sim,a);
+   for(let i=0;i<objects.length;i++){
+     const off=4*sim.vertices+36*i,s=a[off+3],v=s-last[i];
+     if(t>28&&t<110&&v*lastVel[i]<0)valve+=Math.min(Math.abs(v),Math.abs(lastVel[i]));
+     if(!a[off+23])blocked++;
+     last[i]=s;lastVel[i]=v;peak=Math.max(peak,s);
+   }
+   await buffer.mapAsync(GPUMapMode.READ);
+   const px=new Uint8Array(buffer.getMappedRange());
+   // Project coverage onto rows and columns. A few pixels of local
+   // chatter should not get lost in the net motion of the whole area.
+   const profile=new Int32Array(canvas.width+canvas.height);
+   let area=0;
+   for(let y=0;y<canvas.height;y++)for(let x=0;x<canvas.width;x++){
+     const k=pitch*y+4*x;
+     if(px[k]+px[k+1]+px[k+2]>30){profile[x]++;profile[canvas.width+y]++;area++}
+   }
+   buffer.unmap();
+   if(t===5)first=area;
+   if(t>21&&t<110)areaChange=Math.max(areaChange,Math.abs(area-first));
+   if(previous){
+     const delta=profile.map((v,i)=>v-previous[i]);
+     if(t>28&&t<110)for(let i=0;i<delta.length;i++){
+       if(prevDelta[i]*delta[i]<0){reversals+=Math.min(delta[i]**2,prevDelta[i]**2);turns++}
+       samples++;
+     }
+     prevDelta=delta;
+   }
+   previous=profile;
+ }
+ const report=JSON.stringify({field,peak,areaChange,blocked,valve,turns,reversePixels:Math.sqrt(reversals/samples),ms:performance.now()-start});
+ console.log('COVERAGE',report);
+ // Limit physical second differences independently of the displayed
+ // reversal. A stable image cannot compensate for a vibrating cage.
+ audit.verify(field?.00050:.00036,.0016,field?.000021:.000010);
+ if(blocked||valve>.001||peak<1.2||areaChange<3000||Math.sqrt(reversals/samples)>(field?.66:.34))throw Error(report);
+ status.textContent='PASS '+report;
+}catch(e){status.textContent='FAIL '+e.message;console.error(e)}finally{buffer?.destroy();sim?.destroy()}
+</script>

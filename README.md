@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.67 and Pressure Field v.50 use **Rheon WebGPU 0.44** for simulation, skinning and rendering. Ruffled v.64 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.68 and Pressure Field v.51 use **Rheon WebGPU 0.45** for simulation, skinning and rendering. Ruffled v.65 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -246,3 +246,35 @@ Super Squishy allows more travel on a gradual squeeze. The extra travel fades un
 
 - [First touch](tests/first-touch.html) measures the displayed cage under a 60 Hz pointer sweep with no ambient motion. It records the step at which width or centre displacement first changes by 1% of the starting width. This is a simulation response measurement and excludes input hardware, GPU queue time and display scanout.
 - [Slow squeeze](tests/preset-contact.html?keys=extreme&slow) checks Super Squishy at under half of the usual impact speed, including sideways spread, residual width error and triangle crossings.
+
+### 0.45 sustained contact
+
+A closest point near a triangle edge can switch faces while the bodies slide. At distances below half the contact margin the solver used to infer the sign from the winning face. Inflating and multiply supported cages now use a parity vote at those seams too. The first two rays share one triangle traversal. A third breaks ties.
+
+The crossing guard estimates penetration along the intersected face normal. The deepest crossing per cage controls the initial slide and compression. With inflation alone, this correction includes a share of the actual radial growth. A free impact between two externally driven bodies keeps the full sliding response. Every subsequent guard still checks the resulting geometry. A failed slide can still trigger conservative recovery.
+
+Venting and external forces have their own limits on axial damping. A field cage spanning most of the room recovers the full damping response. Chain Reaction retains the full damping response in compressed clusters. The chamber scale, material compliance and contact guard stay independent of display reconstruction.
+
+A direct stroke opens the fast response path in the canvas renderer. As the pointer slows, its influence on the display filter decays over 75 ms. Motion is measured relative to the brush reach on accepted steps. All vertices and centres share the same phase. The external renderer still receives the original positions and velocities. Ruffled reconstructs the skin and fur attachment pose across two completed solves before calculating normals.
+
+- [Chain Reaction](tests/direct-contact.html) and [Pressure Field](tests/direct-contact.html?field) exercise a three-body press, sweep, hold and release with Super Squishy selected. Each measures the raw and displayed motion separately. The outline measurement uses projected pixel coverage along both axes. Immediate reversals include genuine changes in direction, so these figures are useful for comparing identical inputs at the same resolution.
+- [External load](tests/sustained-load.html) applies forces to opposing bodies, measures the central squeeze and recovery, and checks for edge/triangle crossings. This exercises the physics API used by Ruffled independently of the fur renderer.
+
+#### Replaying 0.44 and 0.45
+
+Chromium used WebGPU on a software Vulkan adapter for these checks. Each cell shows the RMS distance immediately retraced by a node in millionths of a world unit per step, rounded to one decimal place. Compare versions within a row because step lengths and loads vary across fixtures.
+
+| Replay | Raw 0.44 | Raw 0.45 | Display 0.44 | Display 0.45 |
+| --- | ---: | ---: | ---: | ---: |
+| [Pointer inflation](tests/direct-contact.html) | 22.2 | 22.2 | 11.0 | 8.6 |
+| [Pointer field](tests/direct-contact.html?field) | 39.2 | 39.2 | 23.3 | 19.3 |
+| [Corner inflation](tests/loaded-corner.html?stress&tracking) | 363.9 | 331.9 | 42.6 | 34.4 |
+| [Corner with touch](tests/loaded-corner.html?stress&tracking&both) | 423.7 | 474.7 | 44.7 | 31.6 |
+| [Release and regrip](tests/loaded-corner.html?stress&tracking&both&regrip) | 312.3 | 269.2 | 35.4 | 29.0 |
+| [Cycling field](tests/field-motion.html?stress&tracking) | 170.9 | 197.9 | 45.2 | 43.4 |
+
+The display cage retraced less motion in these replays. Raw motion varied under load. In particular, a touch in a packed corner and a cycling field showed more raw reversals. The direct pointer outline also retraced slightly more pixel coverage on both axes combined, from 0.260 to 0.267 pixels in Chain Reaction and 0.602 to 0.610 in Pressure Field. The first-touch threshold was reached on steps two and four respectively in both versions.
+
+Under sustained external load, peak centre compression changed from 54.4% to 54.6%. The external test recorded zero crossings in both runs. Per-component RMS backtracking rose from 25.1 to 26.3 millionths before Ruffled's display processing. These are motion diagnostics. Exhibition frame pacing needs a separate hardware measurement.
+
+In standalone Super Squishy replays, the 18-body Chain Reaction sweep had no stationary centre samples among 315 observations above scale 0.5. At 350% size with 24 bodies and contact inflation enabled in Pressure Field, 10 of 1,205 such observations used conservative pose recovery, compared with 4 of 1,205 previously. No centre moved less than one millionth of a world unit in either Pressure Field run. Recovery is a safety fallback and can still interrupt deformation under extreme load.
