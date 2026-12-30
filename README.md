@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.64 and Pressure Field v.47 use **Rheon WebGPU 0.41** for simulation, skinning and rendering. Ruffled v.61 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.65 and Pressure Field v.48 use **Rheon WebGPU 0.42** for simulation, skinning and rendering. Ruffled v.62 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -213,3 +213,19 @@ For each touching cage the GPU compares the second moments of the current surfac
 - [Opposed load](tests/opposed-load.html) checks that a third cage between two approaching neighbours compresses with minimal centre drift and then releases on both sides.
 
 These controlled fixtures measure the simulation cage. Display subdivision, material and fur can change the silhouette.
+
+### 0.42 material response in shallow rooms
+
+Each contact now tests support along its own normal. A depth wall can resist motion into the wall while two shapes still compress sideways. Each side contributes according to its inverse mass. If one body is backed by a wall, the other can still yield.
+
+The material model tracks loading from a contact, a wall or a directed push. Under load the edge, local volume and shape springs relax at moderate strain. Direct strokes on a passive chamber apply traction without a second reduction in stiffness. The springs regain support as the load fades or a region becomes severely distorted. The pressure chamber and signed-volume checks stay active. Rubber, silicone and foam now use a wider range of deformation while the custom zero setting retains the rigid endpoint.
+
+In Pressure Field, a body spanning the chamber along two axes retains support under pressure. A smooth limit on the length of a venting membrane keeps long tubes from stretching into slivers. Reciprocal thickness adjustment preserves the volume at the selected pressure.
+
+Contact damping fits an affine displacement to the mass distribution. After removing translation, spin and inflation, the remaining coherent change in shape can carry on through the contact. Local velocity reversals and multiply supported surfaces retain stronger damping. This runs on the GPU using the existing momentum reduction.
+
+The WebGPU renderer uses the second moments of the displayed cages to find a better separating plane when a centre-line cut would distort a passing neighbour. A single extra compute dispatch fits the cages. Only pairs with overlapping projections need the alternative support scan. A single plane remains an approximation for interlocking concave surfaces. Ruffled uses its own coat renderer.
+
+- [Shallow impact](tests/shallow-impact.html) compares lateral compression and release near a depth wall.
+- [Preset contact](tests/preset-contact.html) runs the rounded cube cage through every material in a shallow layer. The projected widths of two tilted faces can overlap. The test checks edge and triangle crossings independently.
+- [Glancing tubes](tests/glancing.html) reads the rendered vertex positions at rest and compares each nearby shape against an isolated copy in two orientations.

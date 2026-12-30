@@ -1,0 +1,102 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Glancing pair · free surface</title>
+<h1>Glancing pair · free surface</h1>
+<pre id="status">Running…</pre><canvas width="240" height="120"></canvas>
+<script type="module">
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+const status=document.querySelector('#status');
+const dt=1/60;
+const options={dt,wx:1,wy:1,wz:.5,soft:3.3,bulk:.45,jelly:1.26,spin:.14,drag:0,
+  friction:.015,rebound:.85,restitution:.08,viscosity:.09,iterations:4,transfer:.8};
+
+import {cage} from '../examples/cages.js';
+const side=Math.round(160*Math.min(2,Math.max(1.45,devicePixelRatio||1)));
+
+let target;
+// Read pixels directly from the canvas texture in this test only.
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('webgpu');
+let device,sim;
+const configure=ctx.configure.bind(ctx);
+ctx.configure=cfg=>{
+ device=cfg.device;
+ // Render the exact production vertices as one point per pixel into
+ // a float texture. Retrieve XYZ before projection and test in 3D.
+ const make=device.createRenderPipelineAsync.bind(device);
+ device.createRenderPipelineAsync=desc=>make({...desc,primitive:{topology:'point-list'},fragment:{...desc.fragment,targets:[{format:'rgba32float'}]}});
+ ctx.getCurrentTexture=()=>target;
+ const create=device.createShaderModule.bind(device);
+ device.createShaderModule=desc=>{
+   let code=desc.code;
+   if(code.includes('@vertex fn vertexMain')){
+     code=code.replace(/o\.clip=vec4<f32>[^;]+;/,
+       `o.world=p;o.clip=vec4<f32>((f32(i%${side}u)+.5)*2./${side}.-1.,1.-(f32(i/${side}u)+.5)*2./${side}.,.5,1.);`);
+     if(!code.includes("i%"+side+"u"))throw Error("Probe projection missing");
+     code=code.slice(0,code.indexOf('@fragment fn'))+
+       '@fragment fn fragmentMain(i:VOut)->@location(0) vec4<f32>{return vec4<f32>(i.world,1.);}';
+   }
+   return create({...desc,code});
+ };
+ configure({...cfg,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
+};
+// Two identical long cages are offset along their long axis and
+// separated by more than their diameters across their short axis.
+// The control cage has the same rotation but no nearby neighbour.
+try{
+ const d=cage(11,.1,[0,0,0],0,0,false);
+ const objects=[];
+ const offsets=[];
+ for(const angle of [0,.68]){
+   const row=angle===0?-.21:.21;
+   for(const [x,y] of [[-.18,0],[.08,0],[.17,.075]]){
+     const dx=x*Math.cos(angle)-y*Math.sin(angle);
+     const dy=x*Math.sin(angle)+y*Math.cos(angle)+row;
+     offsets.push([dx,dy,0]);
+     const p=d.positions.slice();
+     // Undo the cage's initial tilt so y is a known separating axis.
+     for(let i=0;i<p.length;i+=3){
+       const u=p[i]*Math.cos(.4)-p[i+2]*Math.sin(.4),v=p[i+1];
+       p[i+2]=p[i]*Math.sin(.4)+p[i+2]*Math.cos(.4);
+       p[i]=dx+u*Math.cos(angle)-v*Math.sin(angle);
+       p[i+1]=dy+u*Math.sin(angle)+v*Math.cos(angle);
+     }
+     const shell=Rheon.createBody(p,d.tetrahedra,d.surface);
+     Rheon.configureInflation(shell,{scale:1,structure:1});
+     const skin=Rheon.buildSkin(shell.surface,shell.n,2,.96);
+     objects.push({shell,skin});
+   }
+ }
+ sim=await createRheonGPU(canvas,objects,console.error,true);
+ sim.resize(160,160);
+ if(canvas.width!==side||canvas.height!==side)throw Error("Unexpected target size");
+ target=device.createTexture({format:'rgba32float',size:[canvas.width,canvas.height],usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
+ const pitch=Math.ceil(canvas.width/16)*256;
+ const buffer=device.createBuffer({size:pitch*canvas.height,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+ // Draw the rest pose without advancing physics.
+ if(!sim.frame({...options,wx:.5,wy:.5,packing:1,idle:.3,rate:1,movement:0,mode:'press',pressure:.65,reach:4,strength:.15,time:0},[],false))throw Error('busy');
+ const enc=device.createCommandEncoder();
+ enc.copyTextureToBuffer({texture:ctx.getCurrentTexture()},{buffer,bytesPerRow:pitch},[canvas.width,canvas.height]);
+ device.queue.submit([enc.finish()]);
+ await buffer.mapAsync(GPUMapMode.READ);
+ const src=new Float32Array(buffer.getMappedRange());
+ const n=objects[0].skin.offsets.length-1;
+ const read=(i,v)=>{
+   const index=i*n+v;
+   const k=Math.floor(index/side)*pitch/4+(index%side)*4;
+   if(src[k+3]!==1)throw Error('Missing vertex '+v);
+   return offsets[i].map((x,j)=>src[k+j]-x);
+ };
+ const errors=[1,2,4,5].map(i=>{
+   let max=0;
+   const ref=i<3?0:3;
+   for(const v of objects[i].skin.faces){
+     const r=read(ref,v);
+     max=Math.max(max,Math.hypot(...read(i,v).map((x,j)=>x-r[j])));
+   }
+   return max;
+ });
+ buffer.unmap();buffer.destroy();target.destroy();
+ const report=JSON.stringify({errors});
+ if(!errors.every(e=>e<1e-5))throw Error(report);
+ status.textContent='PASS '+report;
+}catch(e){status.textContent='FAIL '+e.message;console.error(e)}finally{sim?.destroy()}
+</script>

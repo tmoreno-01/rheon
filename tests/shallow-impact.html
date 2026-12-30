@@ -1,0 +1,42 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Shallow impact</title>
+<h1>Shallow impact</h1>
+<pre id="status">Running…</pre>
+<script type="module">
+import {materials} from '../src/rheon-materials.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+import {half,options,body,measure} from './contact-fixture.js';
+
+const status=document.querySelector('#status');
+// Two soft cages in a shallow room approach on the X axis. Proximity
+// to a Z wall must not turn that collision into a rigid bounce.
+async function collide(material){
+  const bodies=[body(-.098,0,.22,1),body(.098,0,-.22,1)];
+  const sim=await createRheonGPU(null,bodies);
+  const cfg={...options,...materials[material],flow:0,substeps:2,wx:2,wz:.095};
+  let frames=0,gap=Infinity,finalGap,peak=0,bulge=0;
+  try{
+    for(let frame=0;frame<120;frame++){
+      const q=await sim.step(cfg);
+      if(!q.every(Number.isFinite))throw Error('Invalid '+material+' state');
+      const [a,b]=bodies.map((obj,i)=>measure(q,i,obj));
+      finalGap=b.lo-a.hi;
+      gap=Math.min(gap,finalGap);
+      if(finalGap>.05*2*half)continue;
+      frames++;
+      peak=Math.max(peak,Math.min(a.squeeze,b.squeeze));
+      bulge=Math.max(bulge,Math.min(a.bulge,b.bulge));
+    }
+  }finally{sim.destroy()}
+  return {material,frames,peak,bulge,gap,finalGap};
+}
+try{
+  const rows=[];
+  for(const key of ['jelly','classic','extreme'])rows.push(await collide(key));
+  const report=JSON.stringify(rows);
+  if(rows.some(r=>r.frames<4 || r.gap<-.0002 || r.finalGap<.01 || r.bulge<.01)
+     || rows[0].peak<.025 || rows[1].peak<.08 || rows[2].peak<.15
+     || rows[1].peak<=rows[0].peak || rows[2].peak<=rows[1].peak)
+    throw Error(report);
+  status.textContent='PASS '+report;
+}catch(e){status.textContent='FAIL '+e.message;console.error(e)}
+</script>
