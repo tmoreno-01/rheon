@@ -6,7 +6,7 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.65 and Pressure Field v.48 use **Rheon WebGPU 0.42** for simulation, skinning and rendering. Ruffled v.62 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Chain Reaction v.66 and Pressure Field v.49 use **Rheon WebGPU 0.43** for simulation, skinning and rendering. Ruffled v.63 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
 
 ## Playground and contact tests
 
@@ -229,3 +229,11 @@ The WebGPU renderer uses the second moments of the displayed cages to find a bet
 - [Shallow impact](tests/shallow-impact.html) compares lateral compression and release near a depth wall.
 - [Preset contact](tests/preset-contact.html) runs the rounded cube cage through every material in a shallow layer. The projected widths of two tilted faces can overlap. The test checks edge and triangle crossings independently.
 - [Glancing tubes](tests/glancing.html) reads the rendered vertex positions at rest and compares each nearby shape against an isolated copy in two orientations.
+
+### 0.43 under unequal and opposing loads
+
+The GPU tracks the direction and share of each normal impulse during both velocity exchanges. Opposing pushes can cancel the net force on a body while still compressing it. The trace-free part of the accumulated tensor moves material sideways, leaving overall volume to the existing pressure constraints. The mode is centred on the mass centroid and its angular component is removed using the existing regularized inertia fit. Sliding friction, free flight and unloading alone supply no new compression.
+
+Compliant presets now have more travel at low strain. The return impulse increases with measured shortening relative to the smaller body, with a speed cap to limit rebound. The change uses two more entries in the existing per-cage checkpoint after contact validation. No new dispatches, storage buffers or readbacks are required.
+
+[Unequal shape contact](tests/mixed-contact.html) drives a rounded cube into a lighter, offset oval. It checks the projected compression and lateral expansion of both cages during contact, travel, separation, residual width error and edge-triangle crossings. As with the equal-cube fixture, these are measurements of the cages in a controlled scene. Rotation can affect projected widths.

@@ -1,4 +1,4 @@
-/* Rheon WebGPU 0.42 — experimental GPU-resident tetrahedral Jacobi solver.
+/* Rheon WebGPU 0.43 — experimental GPU-resident tetrahedral Jacobi solver.
    Positions, previous positions, body AABBs, elastic constraints, contact corrections
    and indexed surface rendering stay on the device. Canvas mode requires no readback. External renderers can consume one batched stream.
    Critical Mass uses WebGPU for both physics and display. */
@@ -1683,6 +1683,13 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let v=normals[transport(b)+phase].xyz;
    let mass=bodyMass(b);
    var change=vec3<f32>(0.);
+   // Store the symmetric normal impulse tensor separately from the net
+   // change in centre velocity. Opposed pushes add here instead of cancelling.
+   // Reuse the guard checkpoint after degree's two shortening slots.
+   let slot=m[bh(b)]+2u;
+   var diag=vec3<f32>(0.);var off=vec3<f32>(0.);
+   if(phase==1u){diag=normals[slot].xyz;off=normals[slot+1u].xyz;}
+   let relaxation=mix(.88,.75,floppy());
    for(var other=0u;other<nbodies();other++){
      if(b==other){continue;}
      let manifold=patchVector(b,other);let magnitude=length(manifold);
@@ -1709,8 +1716,9 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      // Blend over the full gel range so softer materials spend more
      // of their incident momentum on shared compression before rebound.
      let softness=.42+.22*floppy()+.21*compliance()+.08*u.v[52].z;
-     let soft=softness*free*inverseSqrt(degreeMax);
-     let elastic=dot(start.xyz-peer.xyz,n)+clamp(projected,0.,.45)*.66;
+     let give=gelCompliance();
+     let soft=(softness+.042*give)*free*inverseSqrt(mix(degreeMax,1.,.115*give));
+     let elastic=dot(start.xyz-peer.xyz,n)+clamp(projected,0.,.45)*(.66-.165*give);
      // Opposing loads can cancel in centre velocity even as the cage
      // flattens. Return the stored strain through the same pair normal.
      let strain=shortening(b,n)+shortening(other,n);
@@ -1720,14 +1728,23 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      // Stiffer pieces store the same energy in a shorter stroke.
      // Return it sooner, with viscosity opposing the unloading rate.
      let elasticRate=400.+3600.*(1.-u.v[4].y)*(1.-u.v[4].x);
-     let rebound=min(.16,dt()*elasticRate*strain)*rested;
+     // Allow a longer stroke at small strain, then unload progressively
+     // before the membrane reaches the large-strain safety constraints.
+     let depth=strain/max(.001,min(a.w,z.w));
+     let unload=mix(1.,.69+.81*smoothstep(.025,.104,depth),give);
+     let rebound=min(.16,dt()*elasticRate*strain*unload)*rested;
      let targetSpeed=mix(separating,elastic+rebound,soft);
      let normalStep=max(0.,targetSpeed-rel);
      let tangent=dv-rel*n;
      let impulse=n*normalStep-cap(tangent,u.v[24].x*normalStep);
-     change+=impulse*(m2/(mass+m2))*smoothstep(0.,640.,magnitude)/degreeMax;
+     let share=(m2/(mass+m2))*smoothstep(0.,640.,magnitude)/degreeMax;
+     change+=impulse*share;
+     // Only accepted normal impulse contributes. Sliding friction has
+     // its own tangential response and must not create axial compression.
+     let load=min(normalStep,closing+start.w+peer.w)*share*relaxation;
+     diag+=load*n*n;off+=load*n*n.yzx;
    }
-   let relaxation=mix(.88,.75,floppy());
+   normals[slot]=vec4<f32>(diag,0.);normals[slot+1u]=vec4<f32>(off,0.);
    let k=transport(b)+phase+1u;
    normals[k].x=v.x+change.x*relaxation;
    normals[k].y=v.y+change.y*relaxation;
@@ -1767,19 +1784,23 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    let cluster=smoothstep(select(1.,.58,u.v[48].x>1.5),2.2,normals[transport(b)+2u].w);
    let rate=select(16.,0.,driven()||u.v[48].x>1.5)+cluster*select(28.,17.,driven()||u.v[48].x>.5);
    let contactDrag=activity*(1.-exp(-dt()*rate));
-   // A collision loads the near face before the trailing material.
-   // Centre the profile on the mass centroid so the net impulse is unchanged.
-   let kick=next-normals[transport(b)].xyz;
-   let axis=kick*inverseSqrt(max(1e-10,dot(kick,kick)));
-   let span=max(.003,dot(abs(axis),stats[b].high.xyz-stats[b].low.xyz));
-   let hit=cap(kick,span*1.5)*dt()*(.40+.42*u.v[52].z*select(1.,0.,u.v[48].x>.5)*smoothstep(.22,1.4,length(kick)/span))*compliance()*smoothstep(.005,.08,length(kick)/span);
+   // Incompressible part of the impulse. Displace material sideways
+   // along free axes and leave isotropic pressure to the volume solve.
+   let stress=normals[m[h]+2u].xyz;let shearLoad=normals[m[h]+3u].xyz;
+   let total=stress.x+stress.y+stress.z;
+   let dev=stress-vec3<f32>(total/3.);
+   let load=mat3x3<f32>(vec3<f32>(dev.x,shearLoad.x,shearLoad.z),
+     vec3<f32>(shearLoad.x,dev.y,shearLoad.y),vec3<f32>(shearLoad.z,shearLoad.y,dev.z));
+   let span=max(.003,length(stats[b].high.xyz-stats[b].low.xyz)*.58);
+   let gain=dt()*gelCompliance()*(.42+.56*u.v[52].z)*smoothstep(.005,.08,total/span);
+   let stroke=load*(gain/max(span,total*.67));
    // Fit the angular displacement about the mass centre in one
    // reduction. The covariance is centred before inversion. Only the
    // residual strain velocity should be damped during a rolling contact.
    let origin=stats[b].center.xyz;
    var mean=vec3<f32>(0.);var mass=0.;
    var diag=vec3<f32>(0.);var off=vec3<f32>(0.);var spin=vec3<f32>(0.);
-   var rotation=vec3<f32>(0.);
+   var rotation=vec3<f32>(0.);var twist=vec3<f32>(0.);
    // Orthogonal velocity modes of the current mass distribution. Preserve
    // coherent squeeze and sideways flow, damp local chatter separately.
    var moment=mat3x3<f32>();
@@ -1788,7 +1809,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
    // A fixed-pressure field already preserves the fitted angular step
    // in prediction. It has no extra decay from the automatic cycle.
    let rolling=cyclic||u.v[48].x<.5;
-   if(contactDrag>0.||dot(hit,hit)>0.){
+   if(contactDrag>0.||total>0.){
      for(var j=0u;j<m[h+1u];j++){
        let i=m[h]+j;let q=src[i];if(q.w<=0.){continue;}
        let r=q.xyz-origin;let weight=1./q.w;
@@ -1815,9 +1836,14 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      let y=vec3<f32>(off.x,diag.y,off.y);
      let z=vec3<f32>(off.z,off.y,diag.z);
      let inv=mat3x3<f32>(cross(y,z),cross(z,x),cross(x,y));
-     rotation=cap(inv*spin/max(1e-24,dot(x,inv[0])),6.*dt());
+     let det=max(1e-24,dot(x,inv[0]));
+     rotation=cap(inv*spin/det,6.*dt());
+     // Remove the angular component of the new strain mode. Even
+     // symmetric stress can otherwise spin an asymmetric mass distribution.
+     let torque=cross(cx,stroke[0])+cross(cy,stroke[1])+cross(cz,stroke[2]);
+     twist=inv*torque/det;
    }
-   let centre=dot(origin+mean,axis);
+
    let retain=gelCompliance()*(.84-.56*cluster)*roomForFlow(b);
    for(var j=0u;j<m[h+1u];j++){
      let i=m[h]+j;
@@ -1828,7 +1854,7 @@ export async function createRheonGPU(canvas, objects, onLost=()=>{}, diagnostics
      // from the shear term so held pressure cannot drive a new wobble.
      let shear=affine*offset-spinStep-dilation*offset;
      let deformation=residual-spinStep*select(0.,select(.9-.60*cluster,1.,cyclic),rolling)-shear*retain;
-     prev[i]=vec4<f32>(prev[i].xyz+contactDrag*deformation-adjust+hit*((dot(src[i].xyz,axis)-centre)/span),prev[i].w);
+     prev[i]=vec4<f32>(prev[i].xyz+contactDrag*deformation-adjust+stroke*offset-cross(twist,offset),prev[i].w);
    }
  }
  @compute @workgroup_size(64) fn transmit(@builtin(global_invocation_id) id:vec3<u32>){

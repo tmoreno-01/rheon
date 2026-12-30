@@ -1,0 +1,78 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Rheon · Unequal shape contact</title>
+<h1>Rounded cube driving an off-centre oval</h1>
+<pre id="status">Measuring…</pre>
+<script type="module">
+import {checkPairs} from './contact-crossings.js';
+import Rheon from '../src/rheon.js';
+import {materials} from '../src/rheon-materials.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+import {cage} from '../examples/cages.js';
+const status=document.getElementById('status');
+const params=new URLSearchParams(location.search);
+async function run(key){
+ const speed=.24;
+ const objects=[6,3].map((kind,i)=>{
+   const ref=cage(kind,i ? .056 : .075,[0,0,0],0,1,false);
+   const axis=d=>ref.positions.filter((_,k)=>k%3===d);
+   const span=d=>Math.max(...axis(d))-Math.min(...axis(d));
+   const x=i ? .008-Math.min(...axis(0)) : -.008-Math.max(...axis(0));
+   const points=ref.positions.map((p,k)=>p+[x,i ? .009 : 0,0][k%3]);
+   const shell=Rheon.createBody(points,ref.tetrahedra,ref.surface);
+   const velocity=Float32Array.from(points,(_,k)=>!i&&k%3===0?speed:0);
+   return {shell,velocity,width:span(0),height:span(1)};
+ });
+ // Both shapes use 43 nodes. Their rest volumes alone set the mass ratio.
+ const opts={...materials[key],dt:1/60,substeps:1,wx:.6,wy:.22,wz:+params.get('depth')||.082,iterations:4,flow:0,transfer:.8};
+ const sim=await createRheonGPU(null,objects);
+ let contact=0,finalGap=0;
+ const squeeze=[0,0],bulge=[0,0],travel=[0,0],tail=[0,0],start=[];
+ let crossings=0,candidates=0;
+ const n=objects[0].shell.n;
+ try{
+  if(objects[1].shell.n!==n)throw Error("Unequal sample counts");
+  for(let t=0;t<108;t++){
+    const q=await sim.step(opts);
+    if(!q.every(Number.isFinite))throw Error('Invalid state');
+    const test=checkPairs(objects,q);
+    crossings+=test.crossings;candidates+=test.candidates;
+    const bounds=(i,d)=>{let lo=Infinity,hi=-Infinity;
+      for(let j=0;j<n;j++){const v=q[(i*n+j)*6+d];lo=Math.min(lo,v);hi=Math.max(hi,v)}
+      return {lo,hi,span:hi-lo};
+    };
+    // These support spans may overlap on oblique faces. The triangle test
+    // in checkPairs checks actual surface crossings independently.
+    const a=bounds(0,0),b=bounds(1,0),gap=b.lo-a.hi;
+    finalGap=gap;
+    const close=gap<.006;
+    if(close)contact++;
+    objects.forEach(({width,height},i)=>{
+      const x=i?b:a,load=1-x.span/width;
+      if(close){
+        squeeze[i]=Math.max(squeeze[i],load);
+        bulge[i]=Math.max(bulge[i],bounds(i,1).span/height-1);
+      }
+      let centre=0;
+      for(let j=0;j<n;j++)centre+=q[(i*n+j)*6]/n;
+      if(!t)start[i]=centre;
+      travel[i]=centre-start[i];
+      if(t>=100)tail[i]=Math.max(tail[i],Math.abs(load));
+    });
+  }
+ }finally{sim.destroy()}
+ return {key,n,crossings,candidates,squeeze,bulge,contact,finalGap,tail,travel,massRatio:objects[0].shell.restVolume/objects[1].shell.restVolume};
+}
+try{
+ const results=[];
+ for(const key of params.get('keys')?.split(',')||['extreme','classic','jelly']){
+   const row=await run(key);results.push(row);console.log('ROW',JSON.stringify(row));
+ }
+ if(results.some(r=>r.crossings||r.massRatio<2||r.contact<3||r.finalGap<.002||r.travel[1]<.06||Math.max(...r.tail)>.15))
+   throw Error(JSON.stringify(results));
+ const soft=results.find(r=>r.key==='extreme');
+ if(soft&&(soft.squeeze[0]<.15||soft.squeeze[1]<.29||soft.bulge[0]<.07||
+    soft.bulge[1]<.18||soft.travel[1]<=soft.travel[0]||soft.squeeze[1]<=soft.squeeze[0]||
+    results.some(r=>r!==soft&&r.squeeze.some((v,i)=>v>=soft.squeeze[i]))))
+   throw Error('Expected bilateral yield and mass-dependent response '+JSON.stringify(soft));
+ status.textContent='PASS '+JSON.stringify(results);
+}catch(e){status.textContent='FAIL '+e.message;console.error(e)}
+</script>
