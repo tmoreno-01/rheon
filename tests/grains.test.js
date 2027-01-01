@@ -80,3 +80,17 @@ test('rest preparation rejects malformed or under-resolved inputs',()=>{
   assert.throws(()=>G.prepare(boxes([0,.01]),{spacing:1}),/under-sampled/);
   assert.throws(()=>G.prepare({positions:[0,0,0],indices:[]}),/indexed/);
 });
+test('capture guides preserve the rest skin and translate as a unit',()=>{
+  const mesh=boxes([0,.5]);
+  const capture=Float32Array.from(mesh.positions,x=>x*.25);
+  const result=G.prepare({...mesh,capture},{spacing:.18,bindingDamping:.92});
+  for(let i=0;i<result.vertexCount;i++){
+    assert.deepEqual(Array.from(result.surfaceRest.slice(i*4,i*4+3)),mesh.positions.slice(3*i,3*i+3));
+    let sum=0;
+    for(let j=0;j<16;j++)sum+=result.binding[i*32+j*2+1];
+    assert(Math.abs(sum-1)<1e-5);
+  }
+  assert.throws(()=>G.prepare({...mesh,capture:capture.slice(1)}),/capture/);
+  capture[1]=Infinity;
+  assert.throws(()=>G.prepare({...mesh,capture}),/capture/);
+});

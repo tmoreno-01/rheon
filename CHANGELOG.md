@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.49 · Crowded contacts and Restless Matter
+
+* Add [Dense cages](docs/dense-crowds.md), hierarchical WebGPU contact queries, parallel group refits and separate face, link and cell loops. Keep Experimental Ultra resolution and material settings.
+* Add [Rheon Grains](docs/grains.md) bounds, grab constraints, travelling pressure fronts and centreline capture for the tendrils of Restless Matter v.02.
+* Exercise packed Ultra bodies, topology ordering, Grains interaction and viewport containment.
+
 ## 0.48 · Ultra surface stability
 
 * Resist spurious fine-scale folds on experimental cages while allowing the whole body to squeeze, turn and expand.

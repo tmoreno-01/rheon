@@ -1,4 +1,4 @@
-/* Rheon Grains 0.1 · internal volume solver and point deformation.
+/* Rheon Grains 0.2 · internal volume solver and point deformation.
    One offline rest preparation, then WebGPU passes with no per-frame readback. */
 (function (root) {
 'use strict';
@@ -194,7 +194,7 @@ function indexBody(m,points,cell){
 }
 // Moving least squares. Fit the rest-to-current displacement in a local
 // affine basis. Only scalar coefficients survive into the render loop.
-function bindVertex(p,m,points,h){
+function bindVertex(p,m,points,h,regularity){
   const need=Math.min(K,m.grains.length);
   let list;
   for(let r=1;r<=3;r++){
@@ -211,11 +211,14 @@ function bindVertex(p,m,points,h){
     entry[0]=j;entry[1]=d;ids[k]=entry;
   }
   const sigma=Math.max(h*h*.8,ids[need-1][1]*.36);
-  const weights=ids.map(([,d])=>Math.exp(-d/sigma));
+  // Taper the outermost influences to zero on slender appendages.
+  // They otherwise jump when the last slot switches to another particle.
+  const outer=Math.max(ids[need-1][1],1e-10);
+  const weights=ids.map(([,d])=>Math.exp(-d/sigma)*(1-regularity*(d/outer)**2));
   const basis=ids.map(([i])=>[1,(points[i][0]-p[0])/h,(points[i][1]-p[1])/h,(points[i][2]-p[2])/h]);
   const A=new Float64Array(20);A[4]=1;
   for(let j=0;j<4;j++){
-    if(j)A[j*5+j]=.002;
+    if(j)A[j*5+j]=.002+regularity*.62;
     for(let i=0;i<need;i++)for(let k=0;k<4;k++)A[5*j+k]+=weights[i]*basis[i][j]*basis[i][k];
   }
   for(let j=0;j<4;j++){
@@ -243,6 +246,9 @@ function prepare(mesh,options={}){
   if(!(h>0&&Number.isFinite(h)))throw Error('Spacing must be positive.');
   const size=Math.max(h*1.45,Number(cfg.clusterSize));
   if(!Number.isFinite(size))throw Error('Invalid cluster size');
+  if(mesh.capture!=null&&(!(mesh.capture instanceof Float32Array)||
+     mesh.capture.length!==mesh.positions.length||!mesh.capture.every(Number.isFinite)))
+    throw Error('Expected one finite xyz capture position per surface vertex.');
   const {verts,bodies,ids,weld,stars}=geometry(mesh,h,cfg.flipNormals);
   const points=[],rand=randomGenerator(cfg.seed);
   for(const m of bodies.values()){
@@ -267,9 +273,14 @@ function prepare(mesh,options={}){
   }
   // Two directed entries share the same initial state and update law.
   const links=new Float32Array(graph),surfaceRest=new Float32Array(4*verts.length);
+  const regularity=clamp(Number(cfg.bindingDamping)||0,0,.98);
   const binding=new Float32Array(2*K*verts.length),fans=[],heads=new Uint32Array(2*verts.length);
   for(let i=0;i<verts.length;i++)if(weld[i]===i){
-    const p=verts[i],list=bindVertex(p,bodies.get(ids[i]),points,h);
+    const p=verts[i];
+    // Optional material guide positions transfer motion from a cable
+    // centreline, while retaining the original high resolution rest shape.
+    const q=mesh.capture?Array.from(mesh.capture.subarray(i*3,i*3+3)):p;
+    const list=bindVertex(q,bodies.get(ids[i]),points,h,regularity);
     surfaceRest.set([...p,clusters[list[0][0]]],i*4);
     for(let j=0;j<list.length;j++)binding.set(list[j],(i*K+j)*2);
     heads.set([fans.length/2,stars[i].length/2],i*2);
@@ -283,13 +294,14 @@ function prepare(mesh,options={}){
 }
 
 const wgsl=`
-struct Interaction { centre:vec4f, flow:vec4f }
+struct Interaction { centre:vec4f, flow:vec4f, gesture:vec4f }
 struct Controls {
   tick:vec4f,                // dt, field phase, spacing, buckets
   spring:vec4f,              // intra, inter, break, reform
   material:vec4f,            // attraction, friction, volume, recovery
   motion:vec4f,              // damping, force, angular density, iterations
   gravity:vec4f,             // gravity xyz, interaction count
+  bounds:vec4f,              // wall half-extents, padding and restitution
   hands:array<Interaction,32>
 }
 struct Vertex { p:vec4f, n:vec4f }
@@ -331,11 +343,33 @@ fn curl(q:vec3f,t:f32)->vec3f{
   let x=pos[i].xyz; let r=rest[i].xyz; let h=ctl.tick.z; let dt=ctl.tick.x;
   var a=ctl.gravity.xyz+(r-x)*ctl.material.w;
   a+=ctl.motion.y*curl(mix(r,x,.6)*ctl.motion.z,ctl.tick.y);
+  // Progressive pressure before a wall. Leave tangential travel free.
+  let room=ctl.bounds.xy;
+  let live=select(vec2f(0.),vec2f(1.),room>vec2f(0.));
+  let depth=max(vec2f(0.),abs(x.xy)+ctl.bounds.z-room);
+  a-=vec3f(sign(x.xy)*live*depth*400.,0.);
   for(var k=0u;k<u32(ctl.gravity.w);k++){
     let pointer=ctl.hands[k];
     var d=x-pointer.centre.xyz;
     if(pointer.centre.z>1e10){d.z=0.;}
     let l=length(d);
+    // Expanding bipolar pressure wave. Front travel is controlled by
+    // the caller. The trailing lobe lets strained glue pull back.
+    if(pointer.gesture.w>=0.){
+      let u=(l-pointer.gesture.w)/pointer.centre.w;
+      let envelope=1.-smoothstep(0.,1.,abs(u));
+      a+=pointer.flow.w*envelope*clamp(4.*u+.3,-1.,1.)*d/max(.045,l);
+      continue;
+    }
+    // Capture a patch in material space, so the same mass follows
+    // the visitor when the handle moves outside the capture radius.
+    if(pointer.gesture.z>0.){
+      let grip=1.-smoothstep(0.,pointer.centre.w,distance(r.xy,pointer.gesture.xy));
+      let delta=pointer.centre.xy-pointer.gesture.xy+r.xy-x.xy;
+      let f=limit(vec3f(delta,.09),.85)*pointer.gesture.z;
+      a+=grip*(f-vel[i].xyz*sqrt(pointer.gesture.z)*.85);
+      continue;
+    }
     let w=1.-smoothstep(0.,pointer.centre.w,l);
     a+=w*(pointer.flow.w*d/max(l,.001*h)+8.*pointer.flow.xyz);
   }
@@ -454,8 +488,12 @@ fn offset(k:i32)->vec3i{return vec3i(k%3,(k/3)%3,k/9)-vec3i(1);}
 }
 @compute @workgroup_size(64) fn finish(@builtin(global_invocation_id) g:vec3u){
   let i=g.x;if(i>=arrayLength(&pos)){return;}
-  vel[i]=vec4f(limit(src[i].xyz-pos[i].xyz,.42*ctl.tick.z)/ctl.tick.x,0.);
-  pos[i]=src[i];
+  let q=src[i];let room=ctl.bounds.xy;
+  let xy=select(q.xy,clamp(q.xy,-room,room),room>vec2f(0.));
+  let v=limit(q.xyz-pos[i].xyz,.42*ctl.tick.z)/ctl.tick.x;
+  let hit=(xy!=q.xy)&(q.xy*v.xy>vec2f(0.));
+  vel[i]=vec4f(select(v.xy,-v.xy*ctl.bounds.w,hit),v.z,0.);
+  pos[i]=vec4f(xy,q.zw);
 }
 @compute @workgroup_size(64) fn deform(@builtin(global_invocation_id) g:vec3u){
   let i=g.x;if(i>=arrayLength(&skin)){return;}
@@ -464,7 +502,11 @@ fn offset(k:i32)->vec3i{return vec3i(k%3,(k/3)%3,k/9)-vec3i(1);}
     let link=weights[i*16u+k];let j=u32(link.x);
     v+=link.y*(pos[j].xyz-rest[j].xyz);
   }
-  warped[i]=vec4f(v,skin[i].w);
+  // A thin shell can extrapolate beyond its supporting particles.
+  // Project the actual render vertices before rebuilding the normals.
+  let room=ctl.bounds.xy+vec2f(ctl.bounds.z*.63);
+  let xy=select(v.xy,clamp(v.xy,-room,room),ctl.bounds.xy>vec2f(0.));
+  warped[i]=vec4f(xy,v.z,skin[i].w);
 }
 @compute @workgroup_size(64) fn normals(@builtin(global_invocation_id) g:vec3u){
   let i=g.x;if(i>=arrayLength(&warped)){return;}
@@ -492,7 +534,7 @@ function create(device,mesh,options={}){
   const cfg={...defaults,...options},prepared=mesh.binding?mesh:prepare(mesh,cfg);
   const {rest,meta,links,surfaceRest,binding,heads,fans,count,clusters,clusterCount,spacing,vertexCount}=prepared;
   const buckets=2**Math.ceil(Math.log2(count*2));
-  const U=GPUBufferUsage,B=[],params=new Float32Array(20+8*maxHands);
+  const U=GPUBufferUsage,B=[],params=new Float32Array(24+12*maxHands);
   const init=(id,data,extra=0)=>{
     const size=Math.max(16,typeof data==='number'?data:data.byteLength);
     const usage=U.COPY_DST|extra|(id===0?U.UNIFORM:U.STORAGE);
@@ -520,7 +562,7 @@ function create(device,mesh,options={}){
   const clear=command('clearGrid',[0,8],buckets);
   const scatter=pair('scatter',[0,6,8]),neighbours=pair('neighbours',[0,6,8,16]),density=pair('density',[0,2,6,9,16]);
   const solve=pair('solve',[0,2,3,5,6,7,9,16]),finish=pair('finish',[0,3,4,6]);
-  const deform=command('deform',[1,3,10,11,12],vertexCount);
+  const deform=command('deform',[0,1,3,10,11,12],vertexCount);
   const normals=command('normals',[10,12,13,14,15],vertexCount);
   let phase=0,disposed=false;
   function step(encoder,dt,controls={}){
@@ -542,10 +584,18 @@ function create(device,mesh,options={}){
       value('attraction',0,1),value('friction',0,1),vol,value('recovery',0,300),
       value('damping',0,60),value('force',0,100),value('frequency',0,50),it,
       finite(gravity[0]),finite(gravity[1]),finite(gravity[2]),handCount]);
+    const bounds=controls.bounds??cfg.bounds??{};
+    const pad=Math.max(0,finite(bounds.padding??spacing));
+    const inset=extent=>extent>0&&Number.isFinite(extent)?Math.max(.5*extent,extent-pad):0;
+    params.set([inset(bounds.x),inset(bounds.y),Math.min(pad,
+      bounds.x>0?bounds.x*.5:pad,bounds.y>0?bounds.y*.5:pad),
+      clamp(finite(bounds.rebound??.46),0,1)],20);
     for(let i=0;i<handCount;i++){
       const p=ptr[i];
       params.set([finite(p.x),finite(p.y),Number.isFinite(p.z)?p.z:1e12,Math.max(.001,finite(p.radius??.5)),
-        finite(p.vx),finite(p.vy),finite(p.vz),finite(p.strength??8)],20+8*i);
+        finite(p.vx),finite(p.vy),finite(p.vz),finite(p.strength??8),
+        finite(p.anchorX),finite(p.anchorY),clamp(finite(p.grip),0,300),
+        Number.isFinite(p.front)?Math.max(0,p.front):-1],24+12*i);
     }
     device.queue.writeBuffer(B[0],0,params);
     const pass=encoder.beginComputePass({label:'Rheon Grains'});
@@ -575,5 +625,5 @@ function create(device,mesh,options={}){
   refresh();
   return {step,reset,destroy,particles,surface,constraints,vertexCount,spacing,count,clusterCount,clusters,linkCount:links.length/8,rest};
 }
-root.RheonGrains=Object.freeze({version:'0.1.0',defaults,prepare,create});
+root.RheonGrains=Object.freeze({version:'0.2.0',defaults,prepare,create});
 })(globalThis);

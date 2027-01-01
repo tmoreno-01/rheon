@@ -1,0 +1,39 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Packed cages</title>
+<h1>Ultra crowd</h1><pre id="status"></pre>
+<script type=module>
+import '../src/rheon-topology.js';
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+import {materials} from '../src/rheon-materials.js';
+const out=document.querySelector('pre'),p=new URLSearchParams(location.search);
+const n=+(p.get('n')||16),cols=Math.ceil(Math.sqrt(n)),frames=+(p.get('frames')||6);
+try{
+ const shape=RheonTopology.geodesic(+(p.get('f')||5),true);
+ const objects=Array.from({length:n},(_,i)=>{
+   const x=(i%cols-(cols-1)/2)*.151,y=(Math.floor(i/cols)-(cols-1)/2)*.151;
+   const positions=shape.points.flatMap(q=>[x+.075*q[0],y+.075*q[1],.075*q[2]]);
+   const shell=Rheon.createBody(positions,shape.cells.flat(),shape.f.flat());
+   const velocity=Float32Array.from(positions,(_,j)=>j%3===0?-.9*x:j%3===1?-.9*y:0);
+   return {shell,experimental:true,velocity,masses:RheonTopology.masses(positions,shell.tets,1000)};
+ });
+ const sim=await createRheonGPU(null,objects,console.error,true);
+ const times=[];let minWidth=1;
+ try{
+  for(let t=0;t<frames;t++){
+   const start=performance.now();
+   const q=await sim.step({...materials.extreme,dt:1/60,wx:cols*.08,wy:cols*.08,wz:.3,flow:0,substeps:1,iterations:+(p.get('iterations')||4)});
+   const ms=performance.now()-start;
+   if(t)times.push(ms);
+   if(!q.every(Number.isFinite))throw Error('Nonfinite coordinates');
+   for(let j=0;j<n;j++){
+    const xs=shape.p.map((_,i)=>q[(j*shape.count+i)*6]);
+    minWidth=Math.min(minWidth,Math.max(...xs)-Math.min(...xs));
+   }
+   console.log(t,ms,minWidth);
+  }
+ }finally{sim.destroy()}
+ if(minWidth<.02)throw Error('Collapsed body');
+ out.textContent=JSON.stringify({n,frames,nodes:shape.count*n,minWidth,meanMs:times.reduce((a,b)=>a+b,0)/times.length});
+ console.log(out.textContent);out.dataset.finished='true';
+}catch(e){out.textContent=e.stack;out.dataset.finished='failed';console.error(e)}
+</script>

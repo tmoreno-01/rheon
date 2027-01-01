@@ -263,9 +263,9 @@
     const count=old.length>100?9:7,sides=(old.length-2)/count,mid=1+((count-1)/2)*sides;
     const R=.5*(old[mid][1]-old[mid+sides/2][1]);
     const axial=Math.max(.55*L,L-R*.7);
-    const shape=!experimental&&count===9
-      ?tube([12,12,14][level],[9,11,14][level],false)
-      :tube([7,9,experimental?18:12][level],[6,8,experimental?19:11][level],experimental);
+    const shape=level===1.5?tube(13,13,true):!experimental&&count===9
+      ?tube([12,12,14,16][level],[9,11,14,16][level],false)
+      :tube([7,9,experimental?18:12,14][level],[6,8,experimental?19:11,14][level],experimental);
     const ref=shape.points.map(p=>mul(p,L/3.5));
     const points=shape.points.map(([t,y,z])=>{
       const x=Math.abs(t)>3?Math.sign(t)*L:axial*t/2.8;
@@ -279,7 +279,7 @@
     const cube=Number.isFinite(corner)&&data.kind===33;
     if(cube){
       const baseline=data.n>=98&&!experimental?4:3;
-      const shape=lattice(experimental&&level===2?8:baseline+level,0,experimental);
+      const shape=lattice(level===1.5?6:experimental&&level===2?8:baseline+level,0,experimental);
       const points=shape.points.map(q=>{
         const core=q.map(x=>Math.min(1-corner,Math.max(-1+corner,x)));
         const v=sub(q,core),s=Math.min(1,corner/Math.max(1e-9,norm(v)));
@@ -289,9 +289,9 @@
     }
     // Fit the original arm stretch and thickness independently in each
     // material axis, using the existing rounded rest control points.
-    const shape=!experimental&&data.n>200
+    const shape=level===1.5?lattice(4,4,true):!experimental&&data.n>200
       ?lattice(3+level,5,false)
-      :lattice(experimental&&level===2?6:level+2,[2,3,experimental?5:3][level],experimental);
+      :lattice(experimental&&level===2?6:level+2,[2,3,experimental?5:3,4][level],experimental);
     const dims=[0,1,2].map(k=>{
       let width=0,extent=0;
       for(let i=0;i<data.n;i++){
@@ -309,8 +309,8 @@
     return {shape,points:regularise(points,shape.points.map(v=>mul(v,mean)),shape.cells)};
   }
   function fitOrganic(data,old,level,experimental){
-    const refined=experimental&&level===2;
-    const order=refined?(data.n>100?4:3):level+(data.n>100?(experimental?3:4):2);
+    const refined=experimental&&level>=1.5;
+    const order=refined?(data.n>100?4:3)-(level===1.5?1:0):level+(data.n>100?(experimental?3:4):2);
     const geo=geodesic(order,refined);
     const key=data.n+':'+geo.n;
     if(!captures.has(key)){
@@ -334,7 +334,10 @@
     const x=unit(a),z=unit(cross(x,b));return [x,cross(z,x),z];
   }
   function upgrade(data,{experimental=false,level=0,corner}={}){
-    level=Math.max(0,Math.min(2,level|0));
+    // Numeric 2 remains the legacy Ultra API. The artwork selectors use
+    // named levels so inserting Dense cannot reinterpret saved Ultra choices.
+    const modes=experimental?{auto:0,fine:1,dense:1.5,ultra:2}:{auto:0,fine:1,dense:2,ultra:3};
+    level=Object.hasOwn(modes,level)?modes[level]:Math.max(0,Math.min(2,level|0));
     if(!experimental&&!level)return data;
     const {positions,center,materialRest,kind,radius}=data;
     const old=Array.from({length:data.n},(_,i)=>vec(materialRest,i));

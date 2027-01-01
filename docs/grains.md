@@ -1,4 +1,4 @@
-# Rheon Grains 0.1
+# Rheon Grains 0.2
 
 Grains is an experimental WebGPU solver for deforming an indexed, closed mesh from inside. It runs independently of the tetrahedral Rheon solver. Restless Matter uses this backend. There is no CPU simulation fallback.
 
@@ -95,8 +95,16 @@ An animated sum of transverse Fourier modes drives internal acceleration without
 
 Particle contacts use a GPU spatial hash, coordinate checks for hash collisions, and a buffered neighbour list shared across two iterations. Its safety margin covers the maximum relative projection in one iteration. A crowded particle whose list overflows falls back to an exhaustive search. Friction bounds the tangential correction by normal penetration. Optional position-based fluid density constraints preserve local bulk relative to each particle's initial same-body neighbourhood. Distinct bodies can still collide and attract one another.
 
-This is a sampled material model. Volume preservation is approximate. Thin walls, very narrow gaps, or nearby folds within one connected component can share skin influences or glue across the gap. Contacts act on particles, so visible skins can overlap when spacing is coarse. Glue failure does not cut render triangles. No automatic remeshing, exact surface collision detection, floor, walls or external solid colliders are included. Test the intended mesh, scale and frame rates on installation hardware.
+This is a sampled material model. Volume preservation is approximate. Thin walls, very narrow gaps, or nearby folds within one connected component can share skin influences or glue across the gap. Contacts act on particles, so visible skins can overlap when spacing is coarse. Glue failure does not cut render triangles. No automatic remeshing, exact surface collision detection, or arbitrary external solid colliders are included. Test the intended mesh, scale and frame rates on installation hardware.
+
+## Frame and gesture controls in 0.2
+
+Use `bounds: {x: 3, y: 1, padding: .10, rebound: .48}` in step options to surround a scene with screen-aligned soft walls. Width and height are half-extents about the origin. A nonpositive extent disables its axis. Approaching grains feel progressive inward pressure. At the limit, projected grains reverse the outward velocity component, preserving lateral slide. The deformed surface has a separate inset before normals are calculated. A zero-duration step refreshes the surface after a paused resize.
+
+Pass `{x, y, anchorX, anchorY, radius, grip}` for a damped grab around a rest-space patch or `{x, y, radius, strength, front}` for a pressure pulse. Advance the nonnegative front distance each frame to carry the pulse through the material. Restless Matter uses the same front for the luminous response.
+
+A mesh can supply a packed `Float32Array` called `capture` with one xyz guide point per render vertex. Each vertex keeps its original rest coordinates, and samples displacement at the guide point in the same component. Restless Matter uses this to share displacement across the width of each fine tendril. Set `bindingDamping` between 0 and .98 to taper distant influences and regularise extrapolation when preparing a thin volume. Omit both for ordinary affine binding.
 
 ## Checks
 
-`node --test tests/grains.test.js` checks a torus, nested cavity, disjoint bodies, reproducible distributions, symmetric links, affine bindings and invalid input. Serve the repository from localhost or HTTPS and open `tests/grains-gpu.html` on a WebGPU browser for a two-body movement, gesture, breakage, release and reset check. GPU timing depends on the machine.
+`node --test tests/grains.test.js` checks a torus, nested cavity, disjoint bodies, reproducible distributions, symmetric links, affine bindings and invalid input. Serve the repository from localhost or HTTPS and open `tests/grains-gpu.html` on a WebGPU browser for a two-body movement, gesture, breakage, release, reset, grab, pressure pulse and frame containment check. GPU timing depends on the machine.

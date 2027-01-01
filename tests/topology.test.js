@@ -116,9 +116,14 @@ test('classic default stays intact, experimental tube, cross, cube and organic c
     const data={kind,center,radius,n:p.length,base:{p,f:g.f},positions,materialRest:Float32Array.from(p.flat())};
     assert.strictEqual(upgrade(data,{}),data);
     let previous=0;
-    for(const level of [0,1,2]){
+    for(const level of [0,1,'dense',2]){
       const d=upgrade(data,{experimental:true,level,corner:.38});
       assert.ok(d.n>previous);previous=d.n;
+      if(level===2){
+        const named=upgrade(data,{experimental:true,level:'ultra',corner:.38});
+        assert.deepEqual(d.tetrahedra,named.tetrahedra);
+        assert.deepEqual(d.surface,named.surface);
+      }
       const xyz=Array.from({length:d.positions.length/3},(_,i)=>Array.from(d.positions.subarray(3*i,3*i+3)));
       audit(xyz,d.base.cells,d.base.f,d.n,.1899);
       for(const [i,v] of xyz.entries()){

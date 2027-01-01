@@ -85,9 +85,28 @@ async function testGrains(frames=50){
   sim.reset();
   check(measure(await read(sim.particles)).max===0,'Reset did not restore particles');
   check(broken(await read(sim.constraints))===0,'Reset did not restore glue');
+  const bounds={x:1.32,y:.72,padding:.13,rebound:.5};
+  const pull=await run(14,{bounds,force:0,attraction:0,
+    pointers:[{anchorX:.6,anchorY:0,x:2,y:1,radius:.84,grip:180}]});
+  check(pull.max>.08,'Grab did not stretch the selected patch');
+  const checkFrame=async(room)=>{
+    for(const [buffer,stride] of [[sim.particles,4],[sim.surface,8]]){
+      const data=await read(buffer);
+      for(let j=0;j<data.length;j+=stride){
+        check(Math.abs(data[j])<=room.x&&Math.abs(data[j+1])<=room.y,'Frame escape');
+      }
+    }
+  };
+  await checkFrame(bounds);
+  const small={x:.82,y:.47,padding:.09};
+  await run(1,{bounds:small,force:0});await checkFrame(small);
+  sim.reset();
+  const wave=await run(8,{force:0,attraction:0,
+    pointers:[{x:.6,y:0,radius:.37,front:.24,strength:70}]});
+  check(wave.rms>.005,'Wave did not displace the grains');
   check(errors.length===0,errors.join('\n'));
   sim.destroy();device.destroy();
-  return {...stats,rest,motion,impact,release,cuts,remaining};
+  return {...stats,rest,motion,impact,release,cuts,remaining,pull,wave};
 }
 const report=document.getElementById('status');
 testGrains().then(result=>{
