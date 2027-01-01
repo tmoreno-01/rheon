@@ -31,6 +31,21 @@ The following short run used headless Chromium with software Vulkan in a shared 
 
 No sampled cells inverted. The new interior resists peak flattening more strongly in this fixture, particularly at Ultra. Fine and Ultra do not consistently reduce volume or edge error. The numerical difference between levels warrants more calibration. Classic remains the default. Real hands, long-running exhibition stability, a MacBook Pro M3 Pro and Windows RTX 3090 have not been verified in this environment.
 
+## Seven-body impact test
+
+[Run the strict comparison](../tests/cage-comparison.html?frames=42) in a WebGPU browser. Seven bodies share a chamber over 42 steps at a simulated 60 Hz, with two compression pulses, a head-on impact, a close group and a wall approach. Strict contact includes edge and self-contact passes. The fixture tracks signed cell volumes at the end of each step. It does not test every triangle pair for crossings.
+
+| Interior | Level | Peak compression | Worst volume error | Mean edge strain | Min cell ratio | Update Hz | Self-contact invocations |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Classic | Standard | 65.7% | 2.94% | 13.2% | 0.300 | 0.72 | 101,136 |
+| Experimental | Standard | 60.9% | 2.57% | 13.5% | 0.282 | 1.51 | 129,360 |
+| Classic | Fine | 67.3% | 2.20% | 14.1% | 0.299 | 0.33 | 218,736 |
+| Experimental | Fine | 62.6% | 3.06% | 13.2% | 0.162 | 0.32 | 345,744 |
+| Classic | Ultra | 67.0% | 2.90% | 13.8% | 0.286 | 0.10 | 383,376 |
+| Experimental | Ultra | 55.0% | 2.26% | 12.8% | 0.161 | 0.17 | 726,768 |
+
+All 252 sampled steps had finite coordinates and positive cell volumes. These results cover 0.7 simulated seconds per case. The centre body was still rebounding at the end, so this is insufficient to establish full settling or freedom from jitter. The combined software Vulkan run hit a 15-minute harness limit during the final case. Experimental Ultra ran separately from a fresh initialization with the same scene, loads and solver settings. CPU contention varied across runs, so use the update rates as diagnostics only. To compare devices, run each case under equivalent load and record the browser, adapter and GPU driver.
+
 ## References
 
 * [SideFX Vellum constraints](https://www.sidefx.com/docs/houdini/nodes/sop/vellumconstraints.html) describes tetrahedral stretch, volume and glue as distinct behaviours.
