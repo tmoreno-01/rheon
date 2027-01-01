@@ -2,6 +2,10 @@
 
 A single 0.47 Ultra sphere developed a corrugated surface as it rebounded after a squeeze. It kept its volume to within 0.09% and all its tetrahedra retained positive volume. No other body, wall, fur or render mesh was needed to trigger the problem. Checking for crossings and lost volume alone missed it.
 
+![The two cages start alike and compress strongly. At frame 50 the old cage has serrated ridges and the new cage has a smooth exterior.](ultra-rebound.png)
+
+The diagram plots the simulated vertex positions and faces in the pulse test. Both rows use the same orthographic projection. Face shading and edge outlines show the physical triangles.
+
 ## Physical change
 
 During setup, each surface vertex gets the mean of its outgoing rest edges, expressed in the dual basis of the rest covariance. Each oriented incident triangle contributes exactly one outgoing edge. The rest coordinates are centred over the surface vertices. For a vertex with rest position r, let Lr be its mean neighbour position minus r. With rest vectors R and current centred positions X as columns, the expected differential is
@@ -25,6 +29,8 @@ The fixture uses Super squishy, 50 frames at a simulated 60 Hz, two substeps and
 | Free rebound | 1,047 → 0 | 94.4° → 11.5° | 53.8% → 53.9% | 0.09% |
 | Wall | 1,517 → 0 | 88.4° → 8.8° | 38.0% → 45.1% | 0.31% |
 | Head-on pair | 359 → 0 | 59.9° → 11.7° | 45.8% → 56.3% | 0.17% |
+
+The same three tests with one substep and six passes per frame ran for 55 frames each. No edge exceeded 45°. Peak compression was 52.9% on free rebound, 41.6% at the wall and 54.3% in the pair. The largest volume error across those runs was 0.74% when rounded up.
 
 No measured tet inverted and the independent edge-triangle test detected no crossings between the two bodies. These limits test smooth spheres under specific loads. A deliberately folded, deflated shape or a rest mesh with sharp corners requires separate tolerances. A discrete test can miss crossings between samples. Chromium used software Vulkan for WebGPU. Do not extrapolate frame rates to an installation GPU.
 
