@@ -1,0 +1,72 @@
+<!doctype html><meta charset="utf-8"><title>Rheon cage comparison</title>
+<h1>Rheon · equal load / equal rest radius</h1>
+<pre id="status">Running…</pre>
+<script type="module">
+import '../src/rheon-topology.js';
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+import {materials} from '../src/rheon-materials.js';
+const out=document.getElementById('status');
+const params=new URLSearchParams(location.search),frames=+(params.get('frames')||90);
+const quick=params.has('quick');
+async function test(level,experimental){
+ const g=RheonTopology.geodesic(level+2);
+ const shape=experimental?g.fill(g.p):g.p.concat([[0,0,0]]);
+ const tets=experimental?g.cells:g.f.map(f=>[g.p.length,...f]);
+ const objects=[[-.1,.26,.30],[.1,.26,-.30],[0,0,0],[.36,-.18,.33],[-.18,-.22,.18],[-.016,-.22,0],[.15,-.22,-.22]].slice(0,quick?3:7).map(([x,y,v])=>{
+  const position=shape.flatMap(p=>p.map((a,k)=>a*.075+[x,y,0][k]));
+  const shell=Rheon.createBody(position,tets.flat(),g.f.flat());
+  return {shell,experimental,velocity:Float32Array.from(position,(_,k)=>k%3?0:v),
+    masses:RheonTopology.masses(position,shell.tets,1000),forces:new Float32Array(position.length)};
+ });
+ const sim=await createRheonGPU(null,objects,console.error,true);
+ let inverted=0,worst=0,edge=0,compression=0,last=0,times=[],edgeN=0,minJ=1;
+ try{
+   for(let frame=0;frame<frames;frame++){
+     const o=objects[2];
+     const t=frame/frames;
+     for(let k=0;k<o.shell.n;k++){
+       const x=o.shell.rest[k*3];
+       o.forces[k*3]=-(t<.16||t>.25&&t<.44?1:0)*x*420*o.masses[k];
+     }
+     const start=performance.now();
+     const q=await sim.step({...materials.extreme,dt:1/60,wx:.46,wy:.37,wz:.15,flow:0,substeps:2,strict:!quick,iterations:4});
+     times.push(performance.now()-start);
+     if(!q.every(Number.isFinite))throw Error('Nonfinite pose');
+     for(let i=0;i<objects.length;i++){
+       const b=objects[i].shell,offset=6*i*b.n;
+       const at=(n,k)=>q[offset+n*6+k];
+       let v=0;
+       for(let j=0;j<b.tets.length;j+=4){
+         const k=b.tets[j];
+         const d=n=>[0,1,2].map(h=>at(b.tets[j+n],h)-at(k,h));
+         const [x,y,z]=d(1),[a,c,e]=d(2),[u,r,w]=d(3);
+         const vol=(x*(c*w-e*r)-y*(a*w-e*u)+z*(a*r-c*u))/6;
+         if(vol<=0)inverted++;
+         minJ=Math.min(minJ,vol/b.tetRest[j/4]);
+         v+=vol;
+       }
+       for(const {a,b:other,rest} of b.edges){
+         edge+=Math.abs(Math.hypot(...[0,1,2].map(k=>at(a,k)-at(other,k)))/rest-1);edgeN++;
+       }
+       worst=Math.max(worst,Math.abs(1-v/b.restVolume));
+       if(i===2){
+         const xs=b.surfaceVertices.map?Array.from(b.surfaceVertices,id=>at(id,0)):[];
+         last=1-(Math.max(...xs)-Math.min(...xs))/.15;
+         compression=Math.max(compression,last);
+       }
+     }
+   }
+   const hz=1000*(frames-1)/times.slice(1).reduce((a,b)=>a+b,0);
+   return {experimental,level,frames,hz,minJ,inverted,worst,meanEdge:edge/edgeN,compression,last,bytes:sim.tableBytes,elasticLanes:sim.workload.elastic.lanes,selfLanes:sim.workload.selfContacts?.lanes||0};
+ }finally{sim.destroy();}
+}
+try{
+ const rows=[];
+ for(let level=0;level<3;level++)for(const ex of [false,true]){
+   const result=await test(level,ex);
+   rows.push(result);console.log(JSON.stringify(result));out.textContent=JSON.stringify(rows,null,2);
+ }
+ out.dataset.finished='true';
+}catch(e){out.textContent=e.stack;out.dataset.finished='failed';console.error(e)}
+</script>

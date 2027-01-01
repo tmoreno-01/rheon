@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.46 · Physical topology and Rheon Grains
+
+* Add conforming geodesic, swept and lattice solids. Use volume-weighted mass and incident volume weighting in the experimental Jacobi projection.
+* Store offsets as integer words, pack adjacency once, share repeated local skin weights and exclude connected self-contact pairs with compact neighbour tables.
+* Add on-demand surface and cutaway inspection of live cells, plus opt-in dispatch counters and an equal-load comparison.
+* Add a separate cohesive grain solver with point deformation, cluster controls and verification fixtures.
+
+
 ## 0.1.0 — 2026-12-14
 
 - Extract the existing CPU pressure-shell prototype into a standalone ES module.

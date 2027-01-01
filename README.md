@@ -6,7 +6,12 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Chain Reaction v.68 and Pressure Field v.51 use **Rheon WebGPU 0.45** for simulation, skinning and rendering. Ruffled v.65 uses the same GPU solver to drive its WebGL2 fur. The CPU library (0.16.0) constructs the rest cage and subdivision weights at startup. Chain Reaction requires WebGPU and stops with a retry option if the device is unavailable.
+Aiming to Present V.39 uses two simulation paths. Both require WebGPU.
+
+* Ruffled v.67, Pressure Field v.52 and Chain Reaction v.69 use Rheon WebGPU 0.46. Classic Standard preserves the established physics cages. Experimental Rheon uses [new physical topology](docs/topology.md). Switch between the actual surface and an interior cutaway with Show Rheon cage. The separate surface subdivision setting only changes rendering.
+* Restless Matter v.01 runs [Rheon Grains](docs/grains.md), a cohesive volumetric particle solver with rest-bound point deformation. Its solver, velocity, contacts and rendering data stay on the GPU after the initial bake.
+
+See the [audit and benchmark protocol](docs/cage-audit.md). Both new workflows are experimental. Start with Standard or the default grain spacing and test on the installation computer.
 
 ## Playground and contact tests
 
