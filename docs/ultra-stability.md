@@ -34,6 +34,17 @@ The same three tests with one substep and six passes per frame ran for 55 frames
 
 No measured tet inverted and the independent edge-triangle test detected no crossings between the two bodies. These limits test smooth spheres under specific loads. A deliberately folded, deflated shape or a rest mesh with sharp corners requires separate tolerances. A discrete test can miss crossings between samples. Chromium used software Vulkan for WebGPU. Do not extrapolate frame rates to an installation GPU.
 
+## Performance check
+
+For the head-on pair, open `?m=pair&steps=1&iterations=6&frames=45&report`. Measure the time to await the simulation step and batched readback, excluding the first frame and the independent mesh analysis. Run the two versions sequentially, then reverse their order.
+
+| WebGPU version | First comparison | Reverse order | Mean | Maximum sharp edges | Maximum volume error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.47 | 529 ms | 441 ms | 485 ms | 646 | 8.10% |
+| 0.48 | 388 ms | 418 ms | 403 ms | 0 | 0.23% |
+
+The mean step took 17% less time on this two-CPU software Vulkan environment. The individual differences ranged from 5% to 27%. This small sample does not predict hardware GPU performance, exhibition frame pacing or the cost of rendering fur. For installation checks, test all three pieces at the target display resolution and full body count, with tracking enabled.
+
 ## References and design choices
 
 * SideFX documents [tetrahedral stretch and volume constraints](https://www.sidefx.com/docs/houdini/nodes/sop/vellumconstraints.html) separately. The [Vellum solver](https://www.sidefx.com/docs/houdini/nodes/sop/vellumsolver.html) also discusses how residual error can concentrate after an incomplete solve. Here we keep the existing volume and contact stages and constrain the surface residual directly.
