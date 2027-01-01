@@ -1,0 +1,77 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Surface stability</title>
+<h1>Ultra contact and free recovery</h1><pre id="status"></pre>
+<script type="module">
+import '../src/rheon-topology.js';
+import {checkPairs} from './contact-crossings.js';
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+import {materials} from '../src/rheon-materials.js';
+const statusEl=document.querySelector('pre'),p=new URLSearchParams(location.search);
+const freq=+(p.get('f')||5),steps=+(p.get('steps')||2),iterations=+(p.get('iterations')||4);
+const frames=+(p.get('frames')||50);
+const shape=RheonTopology.geodesic(freq,true);
+const hinges=[],seen=new Map();
+for(const [face,ids] of shape.f.entries()){
+ for(let j=0;j<3;j++){
+  const a=ids[j],b=ids[(j+1)%3],key=Math.min(a,b)*shape.n+Math.max(a,b);
+  if(seen.has(key))hinges.push([face,seen.get(key)]);
+  else seen.set(key,face);
+ }
+}
+function measure(q,offset,b){
+ const pt=(i,k)=>q[offset+i*6+k];
+ const edge=(i,j)=>[0,1,2].map(k=>pt(j,k)-pt(i,k));
+ const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+ const cross=([x,y,z],[u,v,w])=>[y*w-z*v,z*u-x*w,x*v-y*u];
+ const normals=shape.f.map(([i,j,k])=>{
+  const n=cross(edge(i,j),edge(i,k));const l=Math.hypot(...n);
+  return n.map(x=>x/l);
+ });
+ const angles=hinges.map(([a,b])=>Math.acos(Math.min(1,Math.max(-1,dot(normals[a],normals[b]))))*180/Math.PI).sort((a,b)=>a-b);
+ let vol=0,minJ=1;
+ for(let j=0;j<b.tets.length;j+=4){
+  const e=k=>edge(b.tets[j],b.tets[j+k]);
+  const v=dot(e(1),cross(e(2),e(3)))/6;
+  vol+=v;minJ=Math.min(minJ,v/b.tetRest[j/4]);
+ }
+ const xs=shape.p.map((_,i)=>pt(i,0));
+ return {angle95:angles[Math.floor(.95*angles.length)],worst:angles.at(-1),sharp:angles.filter(x=>x>45).length,
+   volume:Math.abs(vol/b.restVolume-1),minJ,squash:1-(Math.max(...xs)-Math.min(...xs))/.15};
+}
+async function run(mode){
+ const objects=(mode==='pair'?[-1,1]:[1]).map(sign=>{
+  const positions=shape.points.flatMap(pt=>pt.map((v,k)=>v*.075+(k?0:mode==='pair'?sign*.077:mode==='wall'?.22:0)));
+  const shell=Rheon.createBody(positions,shape.cells.flat(),shape.f.flat());
+  const velocity=Float32Array.from(positions,(x,i)=>mode==='pulse'?x*(i%3?1.5:-3):i%3?0:mode==='wall'?.32:-sign*.24);
+  return {shell,experimental:true,velocity,masses:RheonTopology.masses(positions,shell.tets,1000)};
+ });
+ const sim=await createRheonGPU(null,objects,console.error,true);
+ const result={mode,frames,angle95:0,worst:0,sharp:0,volume:0,minJ:1,peak:0,crossings:0};
+ let elapsed=0;
+ try{
+  for(let t=0;t<frames;t++){
+   const start=performance.now();
+   const q=await sim.step({...materials.extreme,dt:1/60,wx:mode==='wall'?.30:1,wy:.4,wz:.3,flow:0,substeps:steps,iterations});
+   if(t)elapsed+=performance.now()-start;
+   if(!q.every(Number.isFinite))throw Error('Nonfinite coordinates');
+   result.crossings+=checkPairs(objects,q).crossings;
+   for(const [j,{shell}] of objects.entries()){
+    const v=measure(q,j*shell.n*6,shell);
+    for(const k of ['angle95','worst','sharp','volume'])result[k]=Math.max(result[k],v[k]);
+    result.minJ=Math.min(result.minJ,v.minJ);
+    result.peak=Math.max(result.peak,v.squash);
+    if(!j)result.last=v;
+   }
+   if(t%12===11)console.log(mode,t,JSON.stringify(result.last));
+  }
+ }finally{sim.destroy()}
+ result.ms=elapsed/(frames-1);console.log(JSON.stringify(result));statusEl.textContent+=JSON.stringify(result)+'\n';
+ return result;
+}
+try{
+ const results=[];
+ for(const mode of (p.get('m')||'pulse,wall,pair').split(','))results.push(await run(mode));
+ if(!p.has('report')&&results.some(r=>!(r.minJ>0&&r.volume<.03&&r.crossings===0&&r.sharp===0&&r.angle95<20&&(frames<45||r.peak>.30))))throw Error('Contact stability regression');
+ statusEl.dataset.finished='true';
+}catch(e){statusEl.textContent+=e.stack;statusEl.dataset.finished='failed';console.error(e)}
+</script>

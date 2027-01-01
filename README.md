@@ -6,9 +6,9 @@ Rheon is developed as a reusable engine, with Critical Mass as its first serious
 
 ## Status
 
-Aiming to Present V.40 uses two simulation paths. Both require WebGPU.
+Aiming to Present V.41 uses two simulation paths. Both require WebGPU.
 
-* Ruffled v.68, Pressure Field v.53 and Chain Reaction v.70 default to Experimental Rheon, Standard physical resolution and Super squishy. The Classic option retains the earlier cages. Rheon WebGPU 0.47 uses [new physical topology](docs/topology.md). Switch between the actual surface and an interior cutaway with Show Rheon cage. The separate surface subdivision setting only changes rendering.
+* Ruffled v.69, Pressure Field v.54 and Chain Reaction v.71 default to Experimental Rheon, Standard physical resolution and Super squishy. The Classic option retains the earlier cages. Rheon WebGPU 0.48 adds [bending and strain-rate control](docs/ultra-stability.md) to the [tetrahedral cages](docs/topology.md). Switch between the actual surface and an interior cutaway with Show Rheon cage. The separate surface subdivision setting only changes rendering.
 * Restless Matter v.01 runs [Rheon Grains](docs/grains.md), a cohesive volumetric particle solver with rest-bound point deformation. Its solver, velocity, contacts and rendering data stay on the GPU after the initial bake.
 
 See the [contact comparison](docs/squish.md) and [0.46 audit and benchmark protocol](docs/cage-audit.md). Both new workflows are experimental. Start with Standard or the default grain spacing and test on the installation computer.

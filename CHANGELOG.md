@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.48 · Ultra surface stability
+
+* Resist spurious fine-scale folds on experimental cages while allowing the whole body to squeeze, turn and expand.
+* Parallelise repeated bounds, rotation and pressure measurements across 64 GPU lanes per body. Reuse face samples and omit unneeded edge box updates.
+* Add a [GPU regression test](docs/ultra-stability.md) for sharp folds, lost compression, volume error, inversion and inter-body crossings.
+
 ## 0.47 · Contact response and physical Ultra meshes
 
 * Extend Super squishy contact travel and lateral flow under compression. Keep the volume projection and inversion guard.
