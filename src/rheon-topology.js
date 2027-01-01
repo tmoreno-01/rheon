@@ -88,9 +88,37 @@
     }
     throw Error('Rheon: invalid experimental volume');
   }
-  function geodesic(order){
+  // Subdivide the outside layer, preserving the core. Every bisected
+  // edge receives a single shared material node, including in tetrahedra
+  // that touch the boundary only along that edge. This keeps the volume
+  // conforming without the 8x cost of refining every interior cell.
+  function refineShell(solid){
+    const {n,points:p}=solid,mid=new Map(),cells=[];
+    function split(a,b){
+      const key=Math.min(a,b)*n+Math.max(a,b);
+      if(!mid.has(key))mid.set(key,p.push(unit(p[a].map((x,k)=>x+p[b][k])))-1);
+      return mid.get(key);
+    }
+    for(const cell of solid.cells){
+      const outer=cell.filter(i=>i<n);
+      if(outer.length<2){cells.push(cell);continue}
+      const inner=cell.filter(i=>i>=n);
+      const [a,b,c]=outer,x=split(a,b);
+      if(outer.length===2){
+        cells.push([a,x,...inner],[x,b,...inner]);
+      }else{
+        if(inner.length!==1)throw Error('Expected an interior apex');
+        const y=split(b,c),z=split(c,a),d=inner[0];
+        cells.push([d,a,x,z],[d,b,y,x],[d,c,z,y],[d,x,y,z]);
+      }
+    }
+    const refined=assemble(p,cells);
+    if(refined.f.length!==4*solid.f.length)throw Error('Open refined surface');
+    return refined;
+  }
+  function geodesic(order,refined=false){
     if(!Number.isInteger(order)||order<1||order>10)throw RangeError('Geodesic frequency must be 1–10');
-    const key='ico'+order;
+    const key='ico'+order+(refined?'-refined':'');
     if(templates.has(key))return templates.get(key);
     const g=(1+Math.sqrt(5))/2;
     const v=[[-1,g,0],[1,g,0],[-1,-g,0],[1,-g,0],[0,-1,g],[0,1,g],[0,-1,-g],[0,1,-g],[g,0,-1],[g,0,1],[-g,0,-1],[-g,0,1]].map(unit);
@@ -124,7 +152,7 @@
         if(h>2)tets.push([D,E,F,vertex(i+1,j+1,k+1)]);
       }
     }
-    const geo=assemble(pts,tets);
+    const solid=assemble(pts,tets),geo=refined?refineShell(solid):solid;
     const centre=geo.points.findIndex(q=>norm(q)<1e-8),last=geo.count-1;
     [geo.points[centre],geo.points[last]]=[geo.points[last],geo.points[centre]];
     for(const t of geo.cells)for(let i=0;i<4;i++)t[i]=t[i]===centre?last:t[i]===last?centre:t[i];
@@ -237,7 +265,7 @@
     const axial=Math.max(.55*L,L-R*.7);
     const shape=!experimental&&count===9
       ?tube([12,12,14][level],[9,11,14][level],false)
-      :tube([7,9,12][level],[6,8,11][level],experimental);
+      :tube([7,9,experimental?18:12][level],[6,8,experimental?19:11][level],experimental);
     const ref=shape.points.map(p=>mul(p,L/3.5));
     const points=shape.points.map(([t,y,z])=>{
       const x=Math.abs(t)>3?Math.sign(t)*L:axial*t/2.8;
@@ -251,7 +279,7 @@
     const cube=Number.isFinite(corner)&&data.kind===33;
     if(cube){
       const baseline=data.n>=98&&!experimental?4:3;
-      const shape=lattice(baseline+level,0,experimental);
+      const shape=lattice(experimental&&level===2?8:baseline+level,0,experimental);
       const points=shape.points.map(q=>{
         const core=q.map(x=>Math.min(1-corner,Math.max(-1+corner,x)));
         const v=sub(q,core),s=Math.min(1,corner/Math.max(1e-9,norm(v)));
@@ -263,7 +291,7 @@
     // material axis, using the existing rounded rest control points.
     const shape=!experimental&&data.n>200
       ?lattice(3+level,5,false)
-      :lattice(level+2,[2,3,3][level],experimental);
+      :lattice(experimental&&level===2?6:level+2,[2,3,experimental?5:3][level],experimental);
     const dims=[0,1,2].map(k=>{
       let width=0,extent=0;
       for(let i=0;i<data.n;i++){
@@ -281,8 +309,10 @@
     return {shape,points:regularise(points,shape.points.map(v=>mul(v,mean)),shape.cells)};
   }
   function fitOrganic(data,old,level,experimental){
-    const order=level+(data.n>100?(experimental?3:4):2),geo=geodesic(order);
-    const key=data.n+':'+order;
+    const refined=experimental&&level===2;
+    const order=refined?(data.n>100?4:3):level+(data.n>100?(experimental?3:4):2);
+    const geo=geodesic(order,refined);
+    const key=data.n+':'+geo.n;
     if(!captures.has(key)){
       const weights=bind(data.base.p,data.base.f,geo.p);
       for(const s of weights)s.w=mul(s.w,1/norm(interpolate(data.base.p,s)));

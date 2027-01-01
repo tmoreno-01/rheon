@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.47 · Contact response and physical Ultra meshes
+
+* Extend Super squishy contact travel and lateral flow under compression. Keep the volume projection and inversion guard.
+* Refine the boundary of geodesic volumes, increase Ultra sampling on tubes and blocks, and refit collision bounds in WebGPU.
+* Add the [paired impact test](docs/squish.md). Aiming to Present V.40 selects Experimental by default.
+
 ## 0.46 · Physical topology and Rheon Grains
 
 * Add conforming geodesic, swept and lattice solids. Use volume-weighted mass and incident volume weighting in the experimental Jacobi projection.

@@ -128,3 +128,20 @@ test('classic default stays intact, experimental tube, cross, cube and organic c
     }
   }
 });
+
+test('Ultra subdivides the physical boundary and preserves the inner lattice',()=>{
+  for(const k of [3,4,5]){
+    const base=geodesic(k),g=geodesic(k,true);
+    assert.equal(g,geodesic(k,true));
+    assert.equal(g.f.length,4*base.f.length);
+    assert.equal(g.n,40*k*k+2);
+    assert.equal(g.count-g.n,base.count-base.n);
+    assert.ok(g.cells.length>base.cells.length && g.cells.length<3*base.cells.length);
+    assert.ok(g.p.every(x=>Math.abs(norm(x)-1)<1e-12));
+    audit(g.fill(g.p),g.cells,g.f,g.n,.48);
+    for(const map of [q=>q.map(v=>v*(q[0]**8+q[1]**8+q[2]**8)**(-1/8)),
+                      ([x,y,z])=>[1.4*x,y*(.44+1.12*x*x),z*(.44+1.12*x*x)]]){
+      audit(g.fill(g.p.map(map)),g.cells,g.f,g.n,.1899);
+    }
+  }
+});

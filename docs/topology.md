@@ -10,11 +10,15 @@ Ruffled originally used latitude rings, a second scaled copy of each ring and a 
 |---|---:|---:|---:|---:|---:|
 | Standard | 3 | 92 | 147 | 180 | 540 |
 | Fine | 4 | 162 | 309 | 320 | 1,280 |
-| Ultra | 5 | 252 | 561 | 500 | 2,500 |
+| Ultra | 5 + boundary split | 1,002 | 1,311 | 2,000 | 4,400 |
+
+In 0.47, `geodesic(5, true)` adds a single shared midpoint on every exterior edge and projects it to the unit sphere. It splits a cell with a boundary face into four and a cell with just a boundary edge into two. Untouched core cells retain their original vertices. The new nodes have mass and elastic, volume and collision constraints. The cost is a wider range of cell shapes. On the unit sphere the minimum cell quality is 0.486. The original frequency-five mesh is still available via `geodesic(5)`.
 
 Rest-space ray intersection captures three barycentric weights for each display direction and fur guide. The same weights sample deformed positions and normals without a new search each frame.
 
 Pressure Field and Chain Reaction already use geodesic control directions on many shapes. For those shapes, the experimental mode transfers their original material coordinates onto the volumetric lattice and compensates for chord shortening. Rounded cubes and crosses use cell decompositions with alternating parity so adjacent cells agree on their shared diagonal. A swept central spine follows curved tubes, with staggered exterior rings and closed caps. Surface nodes occupy the first part of every node array, allowing the existing render subdivision to bind to the exterior alone. Each incident tetrahedron contributes a quarter of its rest volume to the nodal mass before density and whole-body normalization.
+
+For larger populations Ultra uses the same boundary split on frequency-three and frequency-four organic volumes. This gives 720 or 1,280 exterior triangles. Rounded blocks use eight cells per side, cross arms use six across and five along each extension, and tubes use nineteen staggered rings of eighteen vertices. Classic templates remain separate. Physical resolution is explicit. Higher values increase buffer size, upload time and contact costs.
 
 ## Bake checks and limits
 
@@ -26,6 +30,6 @@ Measured coefficients of variation on Ruffled's unit sphere, using one sample pe
 |---|---:|---:|---:|---:|
 | Standard | 30.30% | 5.56% | 36.70% | 5.91% |
 | Fine | 31.46% | 5.36% | 40.79% | 5.43% |
-| Ultra | 32.02% | 5.27% | 42.76% | 5.25% |
+| Ultra | 32.02% | 5.28% | 42.76% | 5.30% |
 
 Run `node --test tests/topology.test.js` to check oriented boundary cancellation, volume-weighted mass, shape fitting, capture across seams and poles, and compatibility with the Rheon body constructor. Templates are cached by frequency or lattice type. The adapter expects the Lab artwork families and their original material coordinate conventions. It is not a general constrained mesher for arbitrary uploaded solids.
