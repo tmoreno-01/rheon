@@ -1,16 +1,19 @@
 {
   "name": "rheon-soft-body",
-  "version": "0.4.0",
+  "version": "0.49.0",
   "private": false,
   "type": "module",
-  "description": "Volumetric tetrahedral XPBD soft-body simulation core",
+  "description": "WebGPU tetrahedral soft bodies and cohesive grains with rest-space surface binding",
   "exports": {
     ".": "./src/rheon.js",
-    "./webgpu": "./src/rheon-webgpu.js"
+    "./webgpu": "./src/rheon-webgpu.js",
+    "./materials": "./src/rheon-materials.js",
+    "./grains": "./src/rheon-grains.js",
+    "./topology": "./src/rheon-topology.js"
   },
   "scripts": {
     "test": "node --test",
-    "check": "node --check src/rheon.js && node --check src/rheon-webgpu.js"
+    "check": "node --check src/rheon.js && node --check src/rheon-webgpu.js && node --check src/rheon-materials.js && node --check src/rheon-grains.js && node --check src/rheon-topology.js"
   },
   "engines": {
     "node": ">=20"

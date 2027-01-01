@@ -1,0 +1,126 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · loaded corner</title>
+<!-- Fixed Critical Mass v.45 geometry and seed. Count relative motion independently of translation. -->
+<pre id=status></pre><canvas width=96 height=48></canvas><script type=module>
+import {motionAudit} from './motion-audit.js';
+const audit=new URLSearchParams(location.search).has('tracking')?motionAudit():null;
+import Rheon from '../src/rheon.js';
+import {materials} from '../src/rheon-materials.js';
+
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+const status=document.querySelector('#status')
+import {cage} from '../examples/cages.js';
+try{
+ const stress=new URLSearchParams(location.search).has('stress');
+ // Lift and press again before the first response has settled.
+ const regrip=stress&&new URLSearchParams(location.search).has('regrip');
+ const cfg={...materials.extreme,wx:.54,wy:.25,wz:.089,dt:regrip?1/60:.022,packing:1.12,idle:.30,
+ rate:1.75,movement:1.05,mode:new URLSearchParams(location.search).has('both')?'both':'inflate',pressure:5,strength:1.2,reach:3.6,iterations:4,transfer:.65,relaxation:.85,glob:.40,rounding:.55};
+ if(stress)Object.assign(cfg,{packing:1.2,reach:5,pressure:6,rate:2,strength:2});
+ const objects=[[10,-.37,.1,.107],[10,.48,-.19,.145],[0,.373,-.19,.13],[3,.37,-.083,.134],[0,.48,-.076,.13]].map(([kind,x,y,r],i)=>{
+   const d=cage(kind,r,[x,y,0],i*.21,i,false);
+   const shell=Rheon.configureInflation(Rheon.createBody(d.positions,d.tetrahedra,d.surface),{scale:.3755,structure:kind===10?1:kind===0?.32:.72});
+   return {shell,skin:Rheon.buildSkin(d.surface,shell.n,1,.82)};
+ })
+ const sim=await createRheonGPU(document.querySelector('canvas'),objects,e=>console.error(e),true);sim.resize(96,48)
+ // Independent signed triple-product test on accepted cages.
+ let crossings=0,candidates=0;
+ function checkPairs(a){
+   let off=0;
+   const meshes=objects.map(({shell:s})=>{
+     const point=i=>[a[off+i*4],a[off+i*4+1],a[off+i*4+2]];
+     const pts=Array.from({length:s.n},(_,i)=>point(i));off+=s.n*4;
+     const surf=s.surface,faces=[];
+     for(let k=0;k<surf.length;k+=3){
+       const tri=[pts[surf[k]],pts[surf[k+1]],pts[surf[k+2]]];
+       faces.push({tri,lo:[0,1,2].map(j=>Math.min(...tri.map(p=>p[j]))),hi:[0,1,2].map(j=>Math.max(...tri.map(p=>p[j])))});
+     }
+     return {pts,faces,edges:s.surfaceEdges};
+   });
+   const sub=(x,y)=>[x[0]-y[0],x[1]-y[1],x[2]-y[2]];
+   const cross=(x,y)=>[x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]];
+   const dot=(x,y)=>x[0]*y[0]+x[1]*y[1]+x[2]*y[2];
+   for(const m of meshes)for(const [i,j] of m.edges){
+     const p=m.pts[i],q=m.pts[j],d=sub(q,p);
+     const l=[0,1,2].map(k=>Math.min(p[k],q[k])),h=[0,1,2].map(k=>Math.max(p[k],q[k]));
+     for(const other of meshes)if(m!==other)for(const {tri,lo,hi} of other.faces){
+       if(h[0]<lo[0]||h[1]<lo[1]||h[2]<lo[2]||l[0]>hi[0]||l[1]>hi[1]||l[2]>hi[2])continue;
+       candidates++;
+       const [r,b,c]=tri,e=sub(b,r),f=sub(c,r),v=cross(d,f),det=dot(e,v);
+       if(Math.abs(det)<1e-13)continue;
+       const g=sub(p,r),u=dot(g,v)/det,w=cross(g,e),y=dot(d,w)/det,t=dot(f,w)/det;
+       if(u>0&&y>0&&u+y<1&&t>0&&t<1)crossings++;
+     }
+   }
+ }
+ let minimumRatio=Infinity;
+ function measureCells(a,base,shell,scale,frame){
+   const t=shell.tets;
+   for(let i=0;i<t.length;i+=4){
+     const o=base+4*t[i],b=base+4*t[i+1],c=base+4*t[i+2],d=base+4*t[i+3];
+     const x=a[b]-a[o],y=a[b+1]-a[o+1],z=a[b+2]-a[o+2];
+     const u=a[c]-a[o],v=a[c+1]-a[o+1],w=a[c+2]-a[o+2];
+     const h=a[d]-a[o],j=a[d+1]-a[o+1],k=a[d+2]-a[o+2];
+     const volume=(x*(v*k-w*j)+y*(w*h-u*k)+z*(u*j-v*h))/6;
+     if(!(volume>0))throw Error('Inverted cell '+i/4+' on frame '+frame);
+     minimumRatio=Math.min(minimumRatio,volume/(shell.tetRest[i/4]*scale**3));
+   }
+ }
+ let last;const times=[];let rows=[],stop=regrip?180:stress?144:78
+ for(let frame=0;frame<stop+(regrip?54:36);frame++){
+   const sampleFrame=audit?frame-frame%3:frame;
+   const pair=[
+     {x:cfg.wx/.06*.82+.4*Math.sin(.1*sampleFrame),z:-cfg.wy/.06*.72,key:'r'},
+     {x:cfg.wx/.06*.54,z:-.65+.55*Math.cos(sampleFrame*.09),key:'l'}
+   ];
+   const pts=regrip&&frame>=48&&frame<73?[]:stress?(frame<stop?pair:[]):(frame<stop?[{x:.432/.06,z:-.15/.06,key:'hand'}]:[]);
+   const start=performance.now();if(!sim.frame({...cfg,time:frame*cfg.dt},pts))throw Error('busy');
+   const a=await sim.snapshot(),off=a.length-36*objects.length;
+   if(frame>=8&&frame<stop)times.push(performance.now()-start);if(!a.every(Number.isFinite))throw Error('Non-finite state')
+   if(stress&&frame>=8)checkPairs(a);
+   if(audit&&frame>6)await audit.sample(sim,a);
+   if(last){
+    let base=0;
+    rows.push(objects.map(({shell},j)=>{
+     const k=off+j*36,s=a[k+3],c=[0,1,2].map(x=>a[k+x]-last[k+x]);
+     measureCells(a,base,shell,s,frame);
+     let sum=0,max=0;
+     for(const v of shell.surfaceVertices){
+       let d=0;
+       for(let t=0;t<3;t++)d+=(a[base+v*4+t]-last[base+v*4+t]-c[t])**2;
+       max=Math.max(max,d);sum+=d;
+     }
+     base+=shell.n*4;
+     return [Math.sqrt(sum/shell.surfaceVertices.length),Math.sqrt(max),Math.hypot(...c),s,a[k+23],a[k+7],a[k],a[k+1]];
+    }))
+   }
+   if(frame%20===0&&frame)console.log('TRACE',frame,rows.at(-1).map(x=>x.slice(0,6).map(y=>y.toFixed(6))).join(' '));
+   last=a
+ }
+ sim.destroy();
+ // The travel threshold is a speed of 0.2 world units per second.
+ // The original 22 ms fixture therefore requires .0044 per sample.
+ if(stress)audit?.verify(.0019,.2*cfg.dt,.000064);else audit?.verify();
+ const metrics=objects.slice(1).map((_,j)=>{
+   let run=0, frozen=0, rejected=0, peak=0, end=0;
+   for(const row of rows){
+     const [,relative,,scale,accepted]=row[j+1];
+     run=relative<1e-6?run+1:0;
+     frozen=Math.max(frozen,run);
+     if(!accepted)rejected++;
+     peak=Math.max(peak,scale);end=scale;
+   }
+   if(regrip&&j===0){
+     const first=rows[46][1][3], valley=rows[71][1][3];
+     const second=Math.max(...rows.slice(73,stop).map(r=>r[1][3]));
+     console.log('REGRIP',first,valley,second);
+     if(!(valley<first && second>valley))throw Error('Missed release or re-inflation');
+   }
+   return {body:j+1,frozen,rejected,peak,end};
+ });
+ const cross=metrics[0];console.log('CROSSINGS',crossings,candidates);
+ times.sort((a,b)=>a-b);console.log("FRAME",times[Math.floor(times.length/2)],times[Math.floor(times.length*.95)]);
+ if(crossings||(stress&&metrics.some(m=>m.rejected>4))||metrics.some(m=>m.frozen>(stress?0:3))||cross.peak<1.15||cross.end>.8)throw Error(JSON.stringify(metrics));
+ console.log('Minimum signed volume ratio',minimumRatio);
+ status.textContent='PASS '+JSON.stringify(metrics);
+}catch(e){status.textContent='FAIL '+e.message;console.error(e)}
+</script>

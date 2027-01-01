@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Three-body squeeze</title>
+<h1>Three-body squeeze</h1>
+<pre id="status">Running…</pre>
+<script type="module">
+import {materials} from "../src/rheon-materials.js";
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+const status=document.querySelector('#status');
+import {options,body,measure} from './contact-fixture.js';
+
+// Two equal impacts load the centre gel from opposite sides. Their opposing
+// support planes allow an independent gap measurement throughout impact.
+const speed=.22, objects=[body(-.177,0,speed,1),body(0,0,0,1),body(.177,0,-speed,1)];
+try{
+  const sim=await createRheonGPU(null,objects);
+  const rows=[];
+  try{
+    for(let frame=0;frame<115;frame++){
+      const q=await sim.step({...options,...materials.extreme,flow:0,substeps:2,wx:2});
+      if(!q.every(Number.isFinite))throw Error('Nonfinite state');
+      const [a,b,c]=objects.map((obj,i)=>measure(q,i,obj));
+      rows.push({a,b,c,left:b.lo-a.hi,right:c.lo-b.hi});
+    }
+  }finally{sim.destroy()}
+  const loaded=rows.filter(r=>Math.max(r.left,r.right)<.0075);
+  const gap=Math.min(...rows.map(r=>Math.min(r.left,r.right)));
+  const end=Math.min(rows.at(-1).left,rows.at(-1).right);
+  const drift=Math.max(...rows.map(r=>Math.abs(r.b.x)));
+  const squeeze=['a','b','c'].map(k=>Math.max(...loaded.map(r=>r[k].squeeze)));
+  const bulge=Math.max(...loaded.map(r=>r.b.bulge));
+  const report=JSON.stringify({frames:loaded.length,gap,end,drift,squeeze,bulge});
+  if(!loaded.length||gap<-.0002||end<.01||drift>.005||squeeze[1]<.20||bulge<.02)
+    throw Error(report);
+  status.textContent='PASS '+report;
+}catch(e){status.textContent='FAIL '+e.message;console.error(e)}
+</script>

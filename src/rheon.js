@@ -1,5 +1,5 @@
 /*
- * Rheon 0.15.0 — volumetric XPBD, swept contact orientation and sparse subdivision skins.
+ * Rheon 0.16.0 — volumetric XPBD, swept contact orientation and sparse subdivision skins.
  * CPU XPBD fallback with global-volume pressure for compliant gel. The separate
  * WebGPU implementation keeps simulation and render data on the device.
  */
@@ -432,8 +432,12 @@ const Rheon = (() => {
     for(let pass=0;pass<passes;pass++){
       const adj=weights.map(()=>new Set()),edges=new Map(),key=(a,b)=>Math.min(a,b)+':'+Math.max(a,b);
       for(const f of faces)for(let j=0;j<3;j++){const a=f[j],b=f[(j+1)%3],c=f[(j+2)%3],k=key(a,b);adj[a].add(b);adj[b].add(a);if(!edges.has(k))edges.set(k,{a,b,opp:[]});edges.get(k).opp.push(c)}
-      const smooth=pass===0?blend:blend*.75;
-      const next=weights.map((w,i)=>{const m=adj[i].size;if(!m)return w;const beta=(m===3?3/16:3/(8*m))*smooth;return mix([[i,1-m*beta],...[...adj[i]].map(j=>[j,beta])])});
+      // Preserve the artist's cage blend on the first pass. Subsequent
+      // rings use the full Loop stencil so original edges lose their
+      // ridges, including at vertices with non-regular valence.
+      const smooth=pass===0?blend:1;
+      const next=weights.map((w,i)=>{const m=adj[i].size;if(!m)return w;const beta=pass===0?(m===3?3/16:3/(8*m))*smooth:
+        (5/8-(3/8+Math.cos(2*Math.PI/m)/4)**2)/m;return mix([[i,1-m*beta],...[...adj[i]].map(j=>[j,beta])])});
       for(const e of edges.values()){e.id=next.length;const t=smooth/8;next.push(mix(e.opp.length===2?[[e.a,.5-t],[e.b,.5-t],[e.opp[0],t],[e.opp[1],t]]:[[e.a,.5],[e.b,.5]]))}
       const nf=[];for(const [a,b,c] of faces){const ab=edges.get(key(a,b)).id,bc=edges.get(key(b,c)).id,ca=edges.get(key(c,a)).id;nf.push([a,ab,ca],[b,bc,ab],[c,ca,bc],[ab,bc,ca])}weights=next;faces=nf;
     }
@@ -450,7 +454,7 @@ const Rheon = (() => {
   function setAcceleration(body,x,y,z=0){if(!body||![x,y,z].every(Number.isFinite))throw new TypeError('body and finite XYZ acceleration are required');body.ax=x;body.ay=y;body.az=z;return [x,y,z]}
   function collide(a,b){if(!a||!b)throw new TypeError('two Rheon bodies are required');const records=[];measure(a);measure(b);updateTriangleBounds(a);updateTriangleBounds(b);const count=solvePairContacts(a,b,Math.max(a.contactThickness,b.contactThickness),records,true);measure(a);measure(b);return count}
   const DEFAULTS=Object.freeze({iterations:3,soft:.72,spin:.12,bulk:.43,viscosity:.22,rate:1,glob:.28,rounding:.72,wx:.9,wy:.3,wz:.18,strict:false,drag:.04,release:.2,rebound:.35,friction:.52,restitution:.02,collision:true,selfCollision:true});
-  return {version:'0.15.0',backend:'cpu-xpbd',defaults:DEFAULTS,buildSkin,skinPositions,configureInflation,createBody,make:createBody,step,volume,collide,setTargetScale,setTargetVolumeRatio,setCharge,setPlanarAcceleration:(b,x,y)=>setAcceleration(b,x,y,0),setAcceleration,capabilities:Object.freeze({tetrahedralVolume:true,threeDimensionalContact:true,selfCollision:true,friction:true,restitution:true,adaptiveSubsteps:true,gpu:false})};
+  return {version:'0.16.0',backend:'cpu-xpbd',defaults:DEFAULTS,buildSkin,skinPositions,configureInflation,createBody,make:createBody,step,volume,collide,setTargetScale,setTargetVolumeRatio,setCharge,setPlanarAcceleration:(b,x,y)=>setAcceleration(b,x,y,0),setAcceleration,capabilities:Object.freeze({tetrahedralVolume:true,threeDimensionalContact:true,selfCollision:true,friction:true,restitution:true,adaptiveSubsteps:true,gpu:false})};
 })();
 
 

@@ -1,0 +1,39 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Repeated external load</title>
+<pre id="status">Running…</pre>
+<script type="module">
+import {materials} from '../src/rheon-materials.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+import {options,body,measure} from './contact-fixture.js';
+import {checkPairs} from './contact-crossings.js';
+const status=document.querySelector('#status');
+const bodies=[body(-.162,0,.17,1),body(0,0,0,1),body(.162,0,-.17,1)];
+for(const b of bodies)b.forces=new Float32Array(3*b.shell.n);
+let sim;
+try{
+ sim=await createRheonGPU(null,bodies);
+ let squeeze=0,release=0,reverse=0,travel=0,count=0,crossings=0,prev,older;
+ for(let t=0;t<145;t++){
+   // Sustained opposing loads and release. Force acts across the full cage.
+   for(const [j,b] of bodies.entries())for(let k=0;k<b.shell.n;k++){
+     b.forces[3*k]=(1-j)*b.masses[k]*(t<98?.75:0);
+   }
+   const q=await sim.step({...options,...materials.extreme,flow:0,substeps:2,wx:.29});
+   if(!q.every(Number.isFinite))throw Error('Invalid pose');
+   crossings+=checkPairs(bodies,q).crossings;
+   const mid=measure(q,1,bodies[1]);
+   if(t<98)squeeze=Math.max(squeeze,mid.squeeze);
+   else release=Math.max(release,squeeze-mid.squeeze);
+   if(t>=10&&t<98)for(let k=0;k<q.length;k++){
+     if(k%6>=3)continue;
+     const d=q[k]-prev[k],p=prev[k]-older[k];
+     if(d*p<0)reverse+=Math.min(d*d,p*p);
+     travel+=d*d;
+     count++;
+   }
+   older=prev;prev=q.slice();
+ }
+ const report=JSON.stringify({squeeze,release,crossings,reversal:Math.sqrt(reverse/count),speed:Math.sqrt(travel/count)});
+ if(crossings||squeeze<.35||release<.20||Math.sqrt(reverse/count)>.000032||Math.sqrt(travel/count)<.001)throw Error(report);
+ status.textContent='PASS '+report;
+}catch(e){status.textContent='FAIL '+e.message;console.error(e)}finally{sim?.destroy()}
+</script>

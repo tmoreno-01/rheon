@@ -1,0 +1,70 @@
+<!doctype html><meta charset="utf-8"><title>Rheon contact and release</title>
+<h1>Super squishy · head-on contact and free recovery</h1><pre id="status"></pre>
+<script type="module">
+import '../src/rheon-topology.js';
+import {checkPairs} from './contact-crossings.js';
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+import {materials} from '../src/rheon-materials.js';
+const out=document.querySelector('pre'),params=new URLSearchParams(location.search);
+async function hit(f,experimental,preset){
+ const g=RheonTopology.geodesic(f,experimental&&params.has('refined'));
+ const shape=experimental?g.fill(g.p):g.p.concat([[0,0,0]]);
+ const tets=experimental?g.cells:g.f.map(f=>[g.p.length,...f]);
+ const speed=+(params.get('speed')||.24),r=.075;
+ const objects=[-1,1].map(sign=>{
+   const position=shape.flatMap(p=>p.map((a,k)=>a*r+(k?0:sign*(r+.002))));
+   const shell=Rheon.createBody(position,tets.flat(),g.f.flat());
+   return {shell,experimental,velocity:Float32Array.from(position,(_,k)=>k%3?0:-sign*speed),
+      masses:RheonTopology.masses(position,shell.tets,1000),forces:new Float32Array(position.length)};
+ });
+ const sim=await createRheonGPU(null,objects,console.error,true);
+ const b=objects[0].shell;
+ let crossings=0,minJ=1,volError=0,minGap=1,prev=0,maxJump=0,peak=0,bulge=0,recoil=0;
+ const trace=[],width0=span(b.pos,3,0),height0=span(b.pos,3,1);
+ function span(q,stride,k){
+   let lo=Infinity,hi=-Infinity;
+   for(const i of b.surfaceVertices){const x=q[stride*i+k];lo=Math.min(lo,x);hi=Math.max(hi,x)}
+   return hi-lo;
+ }
+ try{
+   for(let frame=0;frame<+(params.get('frames')||60);frame++){
+     const q=await sim.step({...materials[preset],dt:1/60,wx:1,wy:.4,wz:.3,flow:0,substeps:2,strict:false,iterations:4});
+     if(!q.every(Number.isFinite))throw Error('Nonfinite pose');
+     crossings+=checkPairs(objects,q).crossings;
+     const squash=1-span(q,6,0)/width0;
+     peak=Math.max(peak,squash);recoil=Math.min(recoil,squash);
+     bulge=Math.max(bulge,span(q,6,1)/height0-1);
+     maxJump=Math.max(maxJump,Math.abs(squash-prev));prev=squash;
+     trace.push(Math.round(squash*1000));
+     let left=-Infinity,right=Infinity;
+     for(const i of b.surfaceVertices){left=Math.max(left,q[6*i]);right=Math.min(right,q[6*(b.n+i)])}
+     minGap=Math.min(minGap,right-left);
+     for(let off of [0,6*b.n]){
+       const at=(n,k)=>q[off+n*6+k];let v=0;
+       for(let j=0;j<b.tets.length;j+=4){
+         const d=n=>[0,1,2].map(h=>at(b.tets[j+n],h)-at(b.tets[j],h));
+         const [x,y,z]=d(1),[a,c,e]=d(2),[u,l,w]=d(3);
+         const vol=(x*(c*w-e*l)-y*(a*w-e*u)+z*(a*l-c*u))/6;
+         minJ=Math.min(minJ,vol/b.tetRest[j/4]);v+=vol;
+       }
+       volError=Math.max(volError,Math.abs(1-v/b.restVolume));
+     }
+   }
+   return {f,experimental,preset,peak,bulge,recoil,crossings,minGap,minJ,volError,maxJump,trace};
+ }finally{sim.destroy()}
+}
+try{
+ for(const f of (params.get('f')||'2,3,4').split(',').map(Number)){
+  for(const mode of (params.get('m')||'1,0').split(',')){
+   for(const key of (params.get('p')||'extreme').split(',')){
+    const result=await hit(f,mode==='1',key);
+    const line=JSON.stringify(result);console.log(line);out.textContent+=line+'\n';
+    if(!(result.minJ>0))throw Error('Inverted cell');
+    if(result.crossings)throw Error('Contact crossing');
+   }
+  }
+ }
+ out.dataset.finished='true';
+}catch(e){out.textContent+=e.stack;out.dataset.finished='failed';console.error(e)}
+</script>

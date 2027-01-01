@@ -1,0 +1,69 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Free flight without contact</title>
+<h1>Free flight without contact</h1>
+<pre id="status">Running…</pre><canvas width="240" height="120"></canvas>
+<script type="module">
+import {cage} from '../examples/cages.js';
+import {materials} from "../src/rheon-materials.js";
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+const status=document.querySelector('#status');
+const dt=1/60;
+const options={dt,wx:1,wy:1,wz:.5,soft:3.3,bulk:.45,jelly:1.26,spin:.14,drag:0,
+  friction:.015,rebound:.85,restitution:.08,viscosity:.09,iterations:4,transfer:.8};
+
+// A single body steered by the default ambient flow.
+const phi=(1+Math.sqrt(5))/2,verts=[],faces=[],cells=[];
+for(const a of [-1,1])for(const b of [-phi,phi])verts.push([0,a,b],[a,b,0],[b,0,a]);
+function edge(i,j){return Math.abs(Math.hypot(...verts[i].map((x,k)=>x-verts[j][k]))-2)<1e-6}
+for(let i=0;i<12;i++)for(let j=0;j<i;j++)if(edge(i,j))for(let k=0;k<j;k++){
+  if(!edge(i,k)||!edge(j,k))continue;
+  const [x,y,z]=verts[i],[u,v,w]=verts[j],[a,b,c]=verts[k];
+  const det=x*(v*c-w*b)-y*(u*c-w*a)+z*(u*b-v*a);
+  faces.push(...(det>0?[i,j,k]:[i,k,j]));
+  cells.push(12,i,j,k);
+}
+verts.push([0,0,0]);
+const half=.075;
+const cross=new URLSearchParams(location.search).has('cross');
+const shape=cross?cage(10,.107,[0,0,0],0,0,false):{
+ positions:Float32Array.from(verts.flat(),v=>v*half/phi),tetrahedra:cells,surface:faces
+};
+const points=shape.positions;
+const length=(a,i,j,stride)=>Math.hypot(...[0,1,2].map(k=>a[i*stride+k]-a[j*stride+k]));
+const edges=[];
+for(let i=0;i<shape.surface.length;i+=3)for(let j=0;j<3;j++){
+ const a=shape.surface[i+j],b=shape.surface[i+(j+1)%3];
+ if(a<b)edges.push([a,b,length(points,a,b,3)]);
+}
+let sim;
+try{
+ const shell=Rheon.createBody(points,shape.tetrahedra,shape.surface);
+ Rheon.configureInflation(shell,{scale:.3755,structure:cross?1:.5});
+ const obj={shell,skin:Rheon.buildSkin(shell.surface,shell.n,1,.9)};
+ sim=await createRheonGPU(document.querySelector('canvas'),[obj],console.error,true);
+ sim.resize(96,48);
+ const cfg={...options,...materials.extreme,flow:1,movement:1.05,mode:'both',reach:3.6,strength:1.2,rate:1,packing:1,idle:.3,pressure:4};
+ let maxScale=0,travel=0,last;
+ const curve=[];
+ for(let t=0;t<108;t++){
+
+   if(!sim.frame({...cfg,time:t*dt},[]))throw Error('busy');
+   const a=await sim.snapshot();
+   // Compare against the accepted inflation scale. Pure growth is zero strain.
+   const scale=a[a.length-36+3];
+   maxScale=Math.max(scale,maxScale);
+   let sum=0;
+   for(const [i,j,rest] of edges)sum+=(length(a,i,j,4)/(scale*rest)-1)**2;
+   const centre=a.slice(a.length-36,a.length-33);
+   if(last)travel+=Math.hypot(...centre.map((v,k)=>v-last[k]));
+   last=centre;
+   for(let j=0;j<shell.n;j++)for(let k=0;k<3;k++)
+     if(Math.abs(a[j*4+k])>=[cfg.wx,cfg.wy,cfg.wz][k]-.005)throw Error('Unexpected wall contact');
+   curve.push(Math.sqrt(sum/edges.length));
+ }
+ const peak=Math.max(...curve),end=curve.at(-1);
+ const report=JSON.stringify({maxScale,travel,peak,end});
+ if(!(travel>.04&&peak<.005&&maxScale<.38))throw Error(report);
+ status.textContent='PASS '+report;
+}catch(e){status.textContent='FAIL '+e.message}finally{sim?.destroy()}
+</script>

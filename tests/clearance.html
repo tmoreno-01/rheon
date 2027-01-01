@@ -1,0 +1,99 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Inflating skins · signed depth clearance</title>
+<h1>Inflating skins · signed depth clearance</h1>
+<pre id="status">Running…</pre><canvas width="240" height="120"></canvas>
+<script type="module">
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+const status=document.querySelector('#status');
+const dt=1/60;
+const options={dt,wx:1,wy:1,wz:.5,soft:3.3,bulk:.45,jelly:1.26,spin:.14,drag:0,
+  friction:.015,rebound:.85,restitution:.08,viscosity:.09,iterations:4,transfer:.8};
+
+// Identical triangulated chambers approach each other along X.
+const phi=(1+Math.sqrt(5))/2,verts=[],faces=[],cells=[];
+for(const a of [-1,1])for(const b of [-phi,phi])verts.push([0,a,b],[a,b,0],[b,0,a]);
+function edge(i,j){return Math.abs(Math.hypot(...verts[i].map((x,k)=>x-verts[j][k]))-2)<1e-6}
+for(let i=0;i<12;i++)for(let j=0;j<i;j++)if(edge(i,j))for(let k=0;k<j;k++){
+  if(!edge(i,k)||!edge(j,k))continue;
+  const [x,y,z]=verts[i],[u,v,w]=verts[j],[a,b,c]=verts[k];
+  const det=x*(v*c-w*b)-y*(u*c-w*a)+z*(u*b-v*a);
+  faces.push(...(det>0?[i,j,k]:[i,k,j]));
+  cells.push(12,i,j,k);
+}
+verts.push([0,0,0]);
+const half=.075;
+function body(x,y,vx,mass){
+  const points=Float32Array.from(verts.flat(),(v,k)=>v*half/phi+[x,y,0][k%3]);
+  const shell=Rheon.createBody(points,cells,faces);
+  const masses=Float32Array.from(shell.invMass,w=>mass/w);
+  return {shell,masses,velocity:Float32Array.from(points,(_,k)=>k%3===0?vx:0)};
+}
+
+// Read pixels directly from the canvas texture in this test only.
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('webgpu');
+let device,sim;
+const configure=ctx.configure.bind(ctx);
+ctx.configure=cfg=>{
+ device=cfg.device;
+ // Compare facing depth maps on the same YZ grid. Keep the production
+ // deformation and folds, replacing only the projection and fragment colour.
+ const create=device.createShaderModule.bind(device);
+ device.createShaderModule=desc=>{
+   let code=desc.code;
+   if(code.includes('@vertex fn vertexMain')){
+     code=code.replace(/o\.clip=vec4<f32>[^;]+;/,
+       'o.clip=vec4<f32>(p.z/u.v[1].z,.5*p.y/u.v[1].y+select(.5,-.5,body==1u),.5+select(-1.,1.,body==1u)*p.x/(2.1*u.v[1].x),1.);');
+     if(!code.includes("p.z/u.v[1].z,"))throw Error("Probe projection missing");
+     code=code.slice(0,code.indexOf('@fragment fn'))+
+       '@fragment fn fragmentMain(i:VOut)->@location(0) vec4<f32>{let d=i.clip.z*255.;return vec4<f32>(1.,floor(d)/255.,fract(d),1.);}';
+   }
+   return create({...desc,code});
+ };
+ configure({...cfg,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
+};
+try{
+ const objects=[-.059,.059].map(x=>{
+   const {shell}=body(x,0,0,1);
+   Rheon.configureInflation(shell,{scale:.72,structure:.45});
+   return {shell,color:[.9,.8,.6],pattern:2,skin:Rheon.buildSkin(shell.surface,shell.n,2,.90)};
+ });
+ sim=await createRheonGPU(canvas,objects,console.error,true);
+ sim.resize(160,320);
+ if(canvas.height%2)sim.resize(160,Math.floor(canvas.height/2)*2/Math.min(2,Math.max(1.45,devicePixelRatio||1)));
+ if(canvas.height%2)throw Error("Depth comparison requires equal viewport heights");
+ const wx=.131,opts={...options,wx,wy:.10,wz:.115,packing:1,idle:.3,rate:1,
+ movement:0,mode:'press',pressure:.65,reach:4,strength:.15,soft:4.5,iterations:4};
+ const pitch=Math.ceil(canvas.width/64)*256;
+ const buffer=device.createBuffer({size:pitch*canvas.height,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+ const gaps=[];let maxScale=0;
+ for(let i=0;i<39;i++){
+   const field={enabled:false,inflate:true,clock:i*dt};
+   if(!sim.frame({...opts,field,time:i*dt},[{x:0,z:0,key:'hand'}]))throw Error('busy');
+   const capture=i>=14;
+   if(capture){
+     const enc=device.createCommandEncoder();
+     enc.copyTextureToBuffer({texture:ctx.getCurrentTexture()},{buffer,bytesPerRow:pitch},[canvas.width,canvas.height]);
+     device.queue.submit([enc.finish()]);
+   }
+   const data=await sim.snapshot();
+   maxScale=Math.max(maxScale,data[data.length-72+3]);
+   if(capture){
+     await buffer.mapAsync(GPUMapMode.READ);
+     const px=new Uint8Array(buffer.getMappedRange());
+     let best=Infinity;
+     const red=navigator.gpu.getPreferredCanvasFormat()==='bgra8unorm'?2:0;
+     const depth=k=>(px[k+1]+px[k+2-red]/255)/255;
+     for(let y=0;y<canvas.height/2;y++)for(let x=0;x<canvas.width;x++){
+       const l=y*pitch+4*x,r=l+pitch*canvas.height/2;
+       if(px[l+red]&&px[r+red])best=Math.min(best,(depth(l)+depth(r)-1)*2.1*wx);
+     }
+     buffer.unmap();gaps.push(best);
+   }
+ }
+ buffer.destroy();
+ const mean=gaps.reduce((a,b)=>a+b,0)/gaps.length;
+ const report=JSON.stringify({maxScale,mean,gaps});
+ if(!(maxScale>1&&mean<.004&&Math.min(...gaps)>=0))throw Error(report);
+ status.textContent='PASS '+report;
+}catch(e){status.textContent='FAIL '+e.message;console.error(e)}finally{sim?.destroy()}
+</script>

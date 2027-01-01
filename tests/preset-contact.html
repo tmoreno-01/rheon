@@ -1,0 +1,71 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Rheon · Material contact</title>
+<h1>Rounded cube contact by material</h1>
+<pre id="status">Measuring…</pre>
+<script type="module">
+import {checkPairs} from './contact-crossings.js';
+import Rheon from '../src/rheon.js';
+import {materials} from '../src/rheon-materials.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+import {cage} from '../examples/cages.js';
+const status=document.getElementById('status');
+const params=new URLSearchParams(location.search);
+async function run(key){
+ const slow=params.has('slow');
+ const radius=.073, speed=slow ? .068 : .144;
+ const reference=cage(6,radius,[0,0,0],0,1,false);
+ const span=d=>{const a=reference.positions.filter((_,k)=>k%3===d);return Math.max(...a)-Math.min(...a)};
+ const width=span(0),height=span(1);
+ const objects=[-1,1].map(sign=>{
+   const points=reference.positions.map((p,k)=>k%3===0?p+sign*(width/2+.009):p);
+   const shell=Rheon.createBody(points,reference.tetrahedra,reference.surface);
+   return {shell,velocity:Float32Array.from(points,(_,k)=>k%3===0?-sign*speed:0)};
+ });
+ // A shallow depth layer puts a support plane near the back of
+ // both bodies while leaving the collision axis unobstructed.
+ const opts={...materials[key],dt:1/60,substeps:1,wx:.6,wy:.22,wz:+params.get('depth')||.069,iterations:4,flow:0,transfer:.8};
+ const sim=await createRheonGPU(null,objects);
+ let squeeze=0,bulge=1,impact=0,contact=0,closest=1,finalGap=0,tail=0;
+ let crossings=0,candidates=0;
+ const n=objects[0].shell.n;
+ try{
+  for(let t=0;t<(slow?96:60);t++){
+    const q=await sim.step(opts);
+    if(!q.every(Number.isFinite))throw Error('Invalid state');
+    const test=checkPairs(objects,q);
+    crossings+=test.crossings;candidates+=test.candidates;
+    const bounds=(i,d)=>{let lo=Infinity,hi=-Infinity;
+      for(let j=0;j<n;j++){const v=q[(i*n+j)*6+d];lo=Math.min(lo,v);hi=Math.max(hi,v)}
+      return {lo,hi,span:hi-lo};
+    };
+    // These support spans may overlap on oblique faces. The triangle test
+    // in checkPairs checks actual surface crossings independently.
+    const a=bounds(0,0),b=bounds(1,0),gap=b.lo-a.hi;
+    const load=1-(a.span+b.span)/(2*width);
+    finalGap=gap;closest=Math.min(closest,gap);
+    if(gap<.06*width){
+      contact++;squeeze=Math.max(squeeze,load);
+      bulge=Math.max(bulge,(bounds(0,1).span+bounds(1,1).span)/(2*height));
+    }
+    impact=Math.max(impact,load);
+    if(t>=(slow?85:50))tail=Math.max(tail,Math.abs(load));
+  }
+ }finally{sim.destroy()}
+ return {key,n,crossings,candidates,squeeze:contact?squeeze:0,bulge:bulge-1,impact,contact,closest,finalGap,tail};
+}
+try{
+ const results=[];
+ for(const key of params.get('keys')?.split(',')||Object.keys(materials)){
+  const row=await run(key);results.push(row);console.log('ROW',JSON.stringify(row));
+ }
+ // A late wobble after separation is insufficient. Each material
+ // must visibly yield while the projected supports are still close.
+ const floors={original:.006,alien:.011,foam:.02,jelly:.022,latex:.024,ultra:.034,putty:.048,classic:.06,pudding:.08,extreme:.13};
+ if(results.some(r=>r.crossings||r.contact<6||!(r.squeeze>=floors[r.key])||!(r.bulge>0)))
+   throw Error(JSON.stringify(results));
+ const extreme=results.find(r=>r.key==='extreme');
+ if(extreme&&params.has('slow')&&(extreme.squeeze<.21||extreme.bulge<.15||extreme.tail>.15))
+   throw Error('Insufficient slow compression or recovery');
+ if(extreme&&results.some(r=>r!==extreme&&r.squeeze>=extreme.squeeze))throw Error('Super squishy must yield the most');
+ status.textContent='PASS '+JSON.stringify(results);
+}catch(e){status.textContent='FAIL '+e.message;console.error(e)}
+</script>

@@ -1,0 +1,50 @@
+<!doctype html><meta charset="utf-8"><title>Rheon · Inflating pair</title>
+<h1>Inflating pair</h1>
+<pre id="status">Running…</pre><canvas width="240" height="120"></canvas>
+<script type="module">
+import {materials} from "../src/rheon-materials.js";
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+const status=document.querySelector('#status');
+import {dt,options,half,body} from './contact-fixture.js';
+
+const field=new URLSearchParams(location.search).has('field');
+const start=field?.72:.4;
+const objects=[-.073,.073].map(x=>{
+ const {shell}=body(x,0,0,1);
+ Rheon.configureInflation(shell,{scale:start,structure:.4});
+ return {shell,skin:Rheon.buildSkin(shell.surface,shell.n,2,.96)};
+});
+const cfg={...options,...materials.extreme,wx:.5,wy:.3,wz:.25,dt,packing:1.12,idle:(start-.32)/.185,rate:1,movement:0,mode:'inflate',pressure:3,strength:1,reach:4};
+let sim;
+try{
+ sim=await createRheonGPU(document.querySelector('canvas'),objects,console.error,true);
+ sim.resize(128,64);
+ const rows=[];
+ for(let t=0;t<105;t++){
+   if(!sim.frame({...cfg,time:t*dt,field:field?{enabled:false,inflate:true,clock:t*dt}:null},t<60?[{x:0,z:0,key:'tip'}]:[]))throw Error('busy');
+   const a=await sim.snapshot();
+   if(!a.every(Number.isFinite))throw Error('invalid state');
+   const pair=objects.map(({shell},i)=>{
+     const k=a.length-72+i*36,s=a[k+3],x=a[k],sign=i?-1:1;
+     const extent=d=>Array.from(shell.surfaceVertices,v=>a[(i*shell.n+v)*4+d]);
+     const axial=extent(0),face=sign===1?Math.max(...axial):Math.min(...axial);
+     const span=d=>Math.max(...extent(d))-Math.min(...extent(d));
+     return {face,x,s,dent:1-sign*(face-x)/(half*s),squeeze:1-span(0)/(2*half*s),bulge:(span(1)+span(2))/(4*half*s)-1};
+   });
+   rows.push({pair,gap:pair[1].face-pair[0].face});
+ }
+ const load=rows.filter(r=>r.gap<.006);
+ const bodies=objects.map((_,i)=>({
+   squeeze:Math.max(...load.map(r=>r.pair[i].squeeze)),
+   dent:Math.max(...load.map(r=>r.pair[i].dent)),
+   bulge:Math.max(...load.map(r=>r.pair[i].bulge)),
+   peak:Math.max(...rows.map(r=>r.pair[i].s)),
+   release:rows.at(-1).pair[i].s
+ }));
+ const gap=Math.min(...rows.map(r=>r.gap)),end=rows.at(-1).gap;
+ const report=JSON.stringify({bodies,gap,frames:load.length,end});
+ if(!load.length||gap<-.0002||end<.01||bodies.some(b=>b.squeeze<(field?.106:.06)||b.bulge<(field?.055:.03)||b.peak<1.15||b.release>b.peak*.8))throw Error(report);
+ status.textContent='PASS '+report;
+}catch(e){status.textContent='FAIL '+e.message}finally{sim?.destroy()}
+</script>

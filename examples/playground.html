@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Rheon Playground</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#121214;color:#f2f1ed;font:15px system-ui}main{max-width:1200px;margin:auto;padding:4vw}
+header,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:clamp(28px,5vw,60px);letter-spacing:-.06em;margin:.25em auto .25em 0;font-weight:500}
+small,output{color:#b9dfb3;font:13px monospace}canvas{width:100%;display:block;aspect-ratio:2;background:black;touch-action:none;border-radius:12px}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin:24px 0}label{display:grid;gap:8px}
+button,select{background:#272729;color:inherit;border:1px solid #454548;border-radius:8px;padding:10px;font:inherit}button{cursor:pointer}button:hover{background:#49494b}input{width:100%;accent-color:#b9dfb3}p{color:#b5b5ba}output{margin-left:auto}
+</style>
+<main><small>LIFEAFTERLOGIC / WEBGPU 0.24</small>
+<header><h1>Rheon Playground</h1><button id=pause>Pause</button><button id=reset>Reset scene</button></header>
+<canvas></canvas>
+<footer><p>Drag to push and inflate. Release to watch recovery.</p><output id=status>Starting WebGPU…</output></footer>
+<section>
+<label>Material<select id=material></select></label>
+<label>Scene<select id=scene><option>Free contact</option><option>Loaded corner</option></select></label>
+<label>Lighting<select id=lighting><option value=0>Studio</option><option value=1>Soft fill</option><option value=2>Side light</option></select></label>
+<label>Rendering<select id=render><option>Default</option><option>High</option></select></label>
+<label>Pressure<input id=pressure type=range min=1 max=6 step=.1 value=4></label>
+<label>Gravity<input id=gravity type=range min=-2 max=2 step=.05 value=0></label>
+<label>Constraint iterations<input id=iterations type=range min=2 max=12 value=4></label>
+<label>Contact friction<input id=friction type=range min=0 max=1 step=.01 value=.05></label>
+</section></main>
+<script type=module>
+import Rheon from '../src/rheon.js';
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+import {materials} from '../src/rheon-materials.js';
+import {cage} from './cages.js';
+const el=id=>document.getElementById(id),canvas=document.querySelector('canvas'),status=el('status');
+for(const [k,m] of Object.entries(materials))el('material').add(new Option(m.label,k));
+el('material').value='extreme';
+const pointers=new Map();
+function point(e){
+ const r=canvas.getBoundingClientRect();
+ pointers.set(e.pointerId,{key:String(e.pointerId),x:18*((e.clientX-r.left)/r.width-.5),z:9*(.5-(e.clientY-r.top)/r.height)});
+}
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);point(e)};
+canvas.onpointermove=e=>{if(pointers.has(e.pointerId))point(e)};
+canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>pointers.delete(e.pointerId);
+let sim,paused=false,time=0,count=0,stamp=0,last=0;
+const high=()=>el('render').selectedIndex===1;
+function resize(){sim?.resize(canvas.clientWidth,canvas.clientWidth/2,high())}
+new ResizeObserver(resize).observe(canvas);
+el('render').onchange=resize;
+el('pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'Resume':'Pause'};
+function fail(e){status.textContent=String(e);sim=null}
+async function reset(){
+ el('scene').disabled=el('reset').disabled=true;
+ sim?.destroy();sim=null;time=count=0;status.textContent='Building cages…';
+ try{
+ const corner=el('scene').selectedIndex;
+ const objects=(corner?[[10,-.37,.1,.107],[10,.48,-.19,.145],[0,.373,-.19,.13],[3,.37,-.083,.134],[0,.48,-.076,.13]]:
+ [[10,-.25,0,.14],[0,-.06,.04,.13],[3,.13,-.06,.138],[10,.31,.06,.15],[0,0,-.15,.1]]).map(([kind,x,y,r],i)=>{
+ const d=cage(kind,r,[x,y,0],i*.21,i,false);
+ const shell=Rheon.configureInflation(Rheon.createBody(d.positions,d.tetrahedra,d.surface),{scale:corner?.3755:.67,structure:kind===10?1:.4});
+ return {shell,skin:Rheon.buildSkin(d.surface,shell.n,2,.82),color:[.18+.14*i,.76-.11*i,.88]};
+ });
+ sim=await createRheonGPU(canvas,objects,fail);resize();stamp=performance.now();
+ }catch(e){fail(e)}finally{el('scene').disabled=el('reset').disabled=false}
+}
+el('scene').onchange=el('reset').onclick=reset;
+function loop(now){
+ const dt=Math.min(.022,Math.max(.004,(now-last)/1000));last=now;
+ if(sim&&!paused){
+ const opts={...materials[el('material').value],time,dt,wx:.54,wy:.27,wz:.089,packing:1.12,idle:.3,rate:1.75,movement:1.05,mode:'both',strength:1.2,reach:3,transfer:.65,relaxation:.85,highQuality:high()};
+ for(const k of ['pressure','gravity','iterations','friction','lighting'])opts[k]=+el(k).value;
+ if(sim.frame(opts,[...pointers.values()])){time+=dt;count++}
+ if(now-stamp>1000){status.textContent=sim.vertices+' nodes · '+Math.round(count*1000/(now-stamp))+' submitted fps';stamp=now;count=0}
+ }
+ requestAnimationFrame(loop);
+}
+reset();requestAnimationFrame(loop);
+</script></html>

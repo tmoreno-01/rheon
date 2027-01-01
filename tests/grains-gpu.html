@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Rheon Grains GPU verification</title></head>
+<body><h1>Rheon Grains GPU verification</h1>
+<pre id="status">Testing particle motion, contact and glue recovery…</pre>
+<script src="../src/rheon-grains.js"></script>
+<script>
+'use strict';
+function boxes(){
+  let positions=[],indices=[];
+  for(const x of [-.64,.64]){
+    const base=positions.length/3;
+    for(const y of [-.55,.55])for(const z of [-.55,.55])for(const dx of [-.55,.55])positions.push(x+dx,y,z);
+    for(const [a,b,c,d] of [[0,1,3,2],[4,6,7,5],[0,4,5,1],[2,3,7,6],[0,2,6,4],[1,5,7,3]])
+      indices.push(base+a,base+b,base+c,base+c,base+d,base+a);
+  }
+  return {positions,indices};
+}
+async function testGrains(frames=50){
+  const check=(ok,message)=>{if(!ok)throw Error(message)};
+  const errors=[];
+  const adapter=await navigator.gpu.requestAdapter();
+  const device=await adapter.requestDevice(),R=RheonGrains;
+  device.onuncapturederror=e=>errors.push(e.error.message);
+  device.pushErrorScope('validation');
+  const opt={spacing:.22,clusterSize:.55},mesh=boxes();
+  const m=R.prepare(mesh,opt);
+  const stats={particles:m.count,clusters:m.clusterCount,links:m.links.length/8};
+  const sim=R.create(device,m,opt);
+  const e=await device.popErrorScope();if(e)throw Error(e.message);
+  async function read(b){
+    const dst=device.createBuffer({size:b.size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+    const enc=device.createCommandEncoder();enc.copyBufferToBuffer(b,0,dst,0,b.size);device.queue.submit([enc.finish()]);
+    await dst.mapAsync(GPUMapMode.READ);const out=new Float32Array(dst.getMappedRange()).slice();dst.unmap();dst.destroy();
+    if(!out.every(Number.isFinite))throw Error('Nonfinite state');
+    return out;
+  }
+  const measure=(x)=>{
+    let max=0,rms=0,count=0,relative=0,between=0,nb=0,min=Infinity,mx=0;
+    for(let i=0;i<m.count;i++){
+      const u=i*4;
+      const d=Math.hypot(...[0,1,2].map(k=>x[u+k]-m.rest[u+k]));max=Math.max(d,max);rms+=d*d;
+      for(let j=m.meta[u];j<m.meta[u+1];j++){
+        const v=m.links[j*4]*4;
+        const l=Math.hypot(...[0,1,2].map(k=>x[u+k]-x[v+k]));
+        const strain=l/m.links[4*j+1]-1;
+        min=Math.min(l,min);mx=Math.max(l,mx);
+        if(x[u+3]===x[v+3]){relative+=Math.abs(strain);count++}else{between+=Math.abs(strain);nb++}
+      }
+    }
+    return {max,rms:Math.sqrt(rms/m.count),relative:relative/count,between:between/nb,min,mx};
+  };
+  const run=async(n,controls,dt=1/60)=>{
+    for(let i=0;i<n;i++){
+      const encoder=device.createCommandEncoder();
+      sim.step(encoder,dt,controls);device.queue.submit([encoder.finish()]);
+      if(i%16===15)await device.queue.onSubmittedWorkDone();
+    }
+    const x=await read(sim.particles);return measure(x);
+  };
+
+  const rest=await run(3,{force:0,attraction:0});
+  check(rest.max<1e-4,'Drift with forces disabled');
+  const initial=await read(sim.surface);
+  const cfg={force:8,frequency:5,glue:.6,bridge:.25,volume:.25,recovery:18,damping:4};
+  const motion=await run(frames,cfg);
+  check(motion.rms>.01&&motion.max<1.2,'Unexpected free motion');
+  check(motion.relative>.002&&motion.between>.002,'Clusters moved as rigid bodies');
+  const detail=await read(sim.surface);
+  check(detail.some((x,k)=>k%8<3&&Math.abs(x-initial[k])>.01),'Static surface');
+  for(let k=4;k<detail.length;k+=8)check(Math.abs(Math.hypot(...detail.slice(k,k+3))-1)<.001,'Bad normal');
+  const load={...cfg,breaking:.05,pointers:[
+    {x:-.2,y:.1,radius:.8,strength:90,vx:3},
+    {x:.4,y:0,z:0,radius:.6,strength:20,vy:-4}
+  ]};
+  const impact=await run(10,load,1/45);
+  check(impact.max<2.5,'Unbounded gesture response');
+  const broken=(links)=>links.filter((x,k)=>k%4===3&&x===0).length/2;
+  const cuts=broken(await read(sim.constraints));
+  check(cuts>0,'No glue broke under impact');
+  const release=await run(60,{reform:.4,damping:10,recovery:45,force:0,attraction:0,iterations:3,volume:0,substeps:1},1/120);
+  const remaining=broken(await read(sim.constraints));
+  check(remaining<cuts,'No glue reformed');
+  check(release.rms<impact.rms,'No recovery after release');
+  sim.reset();
+  check(measure(await read(sim.particles)).max===0,'Reset did not restore particles');
+  check(broken(await read(sim.constraints))===0,'Reset did not restore glue');
+  const bounds={x:1.32,y:.72,padding:.13,rebound:.5};
+  const pull=await run(14,{bounds,force:0,attraction:0,
+    pointers:[{anchorX:.6,anchorY:0,x:2,y:1,radius:.84,grip:180}]});
+  check(pull.max>.08,'Grab did not stretch the selected patch');
+  const checkFrame=async(room)=>{
+    for(const [buffer,stride] of [[sim.particles,4],[sim.surface,8]]){
+      const data=await read(buffer);
+      for(let j=0;j<data.length;j+=stride){
+        check(Math.abs(data[j])<=room.x&&Math.abs(data[j+1])<=room.y,'Frame escape');
+      }
+    }
+  };
+  await checkFrame(bounds);
+  const small={x:.82,y:.47,padding:.09};
+  await run(1,{bounds:small,force:0});await checkFrame(small);
+  sim.reset();
+  const wave=await run(8,{force:0,attraction:0,
+    pointers:[{x:.6,y:0,radius:.37,front:.24,strength:70}]});
+  check(wave.rms>.005,'Wave did not displace the grains');
+  check(errors.length===0,errors.join('\n'));
+  sim.destroy();device.destroy();
+  return {...stats,rest,motion,impact,release,cuts,remaining,pull,wave};
+}
+const report=document.getElementById('status');
+testGrains().then(result=>{
+  report.textContent='PASS\n'+JSON.stringify(result,null,2);
+  document.body.dataset.test='passed';
+}).catch(error=>{
+  report.textContent='FAIL\n'+String(error.stack||error);
+  document.body.dataset.test='failed';
+});
+</script>
+</body></html>

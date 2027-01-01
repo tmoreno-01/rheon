@@ -1,0 +1,38 @@
+<!doctype html><meta charset="utf-8"><title>Rheon pressure input test</title>
+<h1>Independent intake and exhaust</h1><pre id="status">Starting…</pre><canvas id="canvas" width="256" height="128"></canvas>
+<script type="module">
+import {createRheonGPU} from '../src/rheon-webgpu.js';
+const status=document.querySelector('#status'), canvas=document.querySelector('#canvas');
+function shell(x) {
+ const points=[-.08,-.06,-.04,.08,-.06,-.04,0,.08,-.04,0,0,.12];
+ const rest=Float32Array.from(points),pos=Float32Array.from(points.map((p,i)=>p+(i%3===0?x:0)));
+ const surface=[0,2,1,0,1,3,0,3,2,1,2,3], edges=[];
+ for(let a=0;a<4;a++)for(let b=a+1;b<4;b++)edges.push({a,b,rest:Math.hypot(...[0,1,2].map(k=>rest[a*3+k]-rest[b*3+k]))});
+ const volume=.16*.14*.16/6;
+ return {shell:{n:4,center:[x,0,0],scale:1,min:[x-.08,-.06,-.04],max:[x+.08,.08,.12],structure:1,surfaceVertices:[0,1,2,3],surfaceEdges:edges.map(e=>[e.a,e.b]),surface,edges,tets:Uint32Array.of(0,1,2,3),tetRest:[volume],pos,rest,meanRestRadius:.1,restVolume:volume,invMass:Float32Array.of(1,1,1,1)},skin:{offsets:Uint32Array.of(0,1,2,3,4),indices:Uint32Array.of(0,1,2,3),weights:Float32Array.of(1,1,1,1),faces:Uint32Array.from(surface)}};
+}
+const options={dt:1/60,time:0,wx:1,wy:.5,wz:.5,packing:1,idle:.5,pressure:1,rate:1,movement:1,mode:'both',viscosity:.2,soft:1.6,bulk:.3,reach:2,strength:1,iterations:2,strict:true};
+let engine;
+try{
+ const errors=[];
+ engine=await createRheonGPU(canvas,[shell(0)],e=>errors.push(e),true);
+ engine.resize(100,50);
+ const cfg={...options,strict:false,movement:0,strength:.01};
+ const traces=[];
+ let x=0,z=0,time=0;
+ for(const [intake,exhaust] of [[.1,.1],[.9,.9]]){
+  const series=[];
+  for(let i=0;i<169;i++){
+   const field={enabled:false,inflate:i>=60&&i<108};
+   if(!engine.frame({...cfg,time,field,intake,exhaust},field.inflate?[{x,z,r:1}]:[]))throw Error('Busy');
+   const a=await engine.snapshot();
+   if(!a.every(Number.isFinite)||errors.length)throw Error('Bad state '+errors);
+   x=a[16]/.06;z=a[17]/.06;series.push(a[19]);time+=cfg.dt;
+  }
+  traces.push([series[59],series[66],series[107],series[114],series.at(-1)]);
+ }
+ const [slow,fast]=traces;
+ if(traces.some(s=>Math.abs(s[0]-.72)>.01||s[2]<1.3||Math.abs(s[4]-.72)>.01)||fast[1]-slow[1]<.1||slow[3]-fast[3]<.1)throw Error(JSON.stringify(traces));
+ status.textContent='PASS '+JSON.stringify(traces);
+}catch(e){status.textContent='FAIL '+e.message}finally{engine?.destroy()}
+</script>
