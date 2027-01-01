@@ -19,6 +19,15 @@ Serve the repository over localhost or HTTPS and open the [matched-pair test](..
 
 The original run sampled 42 frames. The updated run sampled 62, with all three peaks in the first 42. Across these three and three corresponding central-fan controls the updated contact model had zero detected inter-body edge/triangle crossings or inverted tetrahedra. The largest absolute relative volume error was 1.05% rounded up. The contact run preceded block culling. Repeating the 320-triangle experimental case with culling matched the first 42 rounded samples. The Classic controls isolate a change of interior on matched skin meshes, rather than duplicating Ruffled's legacy polar mesh.
 
-The [Ruffled Ultra sphere test](../tests/squish.html?f=5&m=1&frames=36&refined=1) used 2,000 triangles and 4,400 cells per body with culling enabled. Over 36 steps it compressed 45.8%, expanded laterally 39.5% and had a maximum volume error of 0.073%. No cell inversion or inter-body triangle crossing was detected. The last step was still in recovery. The minimum projected gap can be negative on tilted or folded patches, so the independent test checks edge/triangle crossings in three dimensions.
+## Ruffled Ultra comparison
+
+The [previous Ultra](../tests/squish.html?f=5&m=1&frames=36) used a frequency-five surface. The [new Ultra](../tests/squish.html?f=5&m=1&frames=36&refined=1) splits the exterior layer. To reproduce the earlier measurement use the 0.46 WebGPU module from commit bfb3ae6 with the first link's geometry. Both tests used the same velocities, mass density, timestep and 36 steps. This compares the complete releases, including the material change.
+
+| Version | Triangles | Tetrahedra | Peak compression | Lateral expansion | Peak volume error |
+|---|---:|---:|---:|---:|---:|
+| 0.46 | 500 | 2,500 | 32.5% | 18.6% | 0.135% |
+| 0.47 | 2,000 | 4,400 | 45.8% | 39.5% | 0.073% |
+
+No cell inversion or inter-body triangle crossing was detected. The last step was still in recovery. The minimum projected gap can be negative on tilted or folded patches, so the independent test checks edge/triangle crossings in three dimensions.
 
 These are short headless Chromium software Vulkan tests. They do not establish hardware frame rates, long-term recovery or stability of every shape combination. Use Standard for initial setup. Ultra requires more storage and more contact work, especially in high-population fields. Test on the target device before exhibition.
